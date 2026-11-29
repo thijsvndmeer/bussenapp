@@ -192,4 +192,27 @@ describe('App Theme Synchronization', () => {
     expect(appContent).toContain('handleInPlaceSharedBusSelection');
     expect(appContent).toContain('{t("NIEMAND")}');
   });
+
+  it('stages bus fail flip before restarting cards without duplicate timers or attempt-key remounts', () => {
+    const appPath = path.resolve(__dirname, '../App.tsx');
+    const appContent = fs.readFileSync(appPath, 'utf-8');
+
+    expect(appContent).not.toContain('setTimeout(restartBus');
+    expect(appContent).toMatch(/scheduleGameEvent\('bus-fail-flip',\s*2000,\s*\{\s*type:\s*'BUS_FAIL_FLIP'\s*\}\)/);
+    expect(appContent).toMatch(/scheduleGameEvent\('bus-fail-restart',\s*2550,\s*\{\s*type:\s*'BUS_FAIL'\s*\}\)/);
+    expect(appContent).toContain('!isBusResetting &&');
+    expect(appContent).toContain('const isReference = !isBusResetting && index === currentBusIndex - 1;');
+    expect(appContent).toContain('const isFocused = isBusResetting ? index === 0 : busFocusIndex === index;');
+    expect(appContent).toContain('setBusFocusIndex(isBusResetting ? 0 : targetIndex);');
+    expect(appContent).toContain('key={index}');
+    expect(appContent).not.toContain('key={`${busAttempts}-${index}`}');
+  });
+
+  it('does not play bus entrance or brake sound effects in App.tsx', () => {
+    const appPath = path.resolve(__dirname, '../App.tsx');
+    const appContent = fs.readFileSync(appPath, 'utf-8');
+
+    expect(appContent).not.toContain("playSound('busEnter')");
+    expect(appContent).not.toContain("playSound('busBrake')");
+  });
 });

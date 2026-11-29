@@ -113,6 +113,7 @@ export const usePlayerState = () => {
 
 export type GameEngineEvent =
   | { type: 'START_BUS'; passengers: Player[]; showEntrance?: boolean }
+  | { type: 'BUS_FAIL_FLIP' }
   | { type: 'BUS_FAIL' }
   | { type: 'RESHUFFLE_DONE' }
   | { type: 'PYRAMID_REVEAL'; rowIndex: number; cardIndex: number }
@@ -127,6 +128,7 @@ export type GameEngineEvent =
 type EventHandler = (event: GameEngineEvent) => void;
 
 type ScheduledTimerKey =
+  | 'bus-fail-flip'
   | 'bus-fail-restart'
   | 'bus-entrance'
   | 'loser-reveal'

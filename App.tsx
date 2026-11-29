@@ -1244,6 +1244,7 @@ const App: React.FC = () => {
   const [busCards, setBusCards] = useState<Card[]>([]);
   const [currentBusIndex, setCurrentBusIndex] = useState(1);
   const [busWrongCardIndex, setBusWrongCardIndex] = useState<number | null>(null);
+  const [isBusResetting, setIsBusResetting] = useState(false);
   const [isBusEntrance, setIsBusEntrance] = useState(false);
   const [isBusWon, setIsBusWon] = useState(false);
   const [busSipsTaken, setBusSipsTaken] = useState(0);
@@ -1289,6 +1290,7 @@ const App: React.FC = () => {
     setBusDecksUsed(1);
     setIsBusDeckExhausted(false);
     setBusWrongCardIndex(null);
+    setIsBusResetting(false);
     setBusFocusIndex(null);
     setIsBusWon(false);
     setIsBusEntrance(false);
@@ -1742,23 +1744,25 @@ const initializeAdMob = useCallback(async () => {
   const busCardStates = useMemo(() => {
     return busCards.map((card, index) => {
       const isBase = index === 0;
-      const isHistory = index < currentBusIndex;
-      const isReference = index === currentBusIndex - 1;
-      const isTarget = index === currentBusIndex;
-      const isFocused = busFocusIndex === index;
-      const isWrong = index === busWrongCardIndex;
-      const isRevealed = isBase || isHistory || isWrong || isBusWon;
+      const isHistory = !isBusResetting && index < currentBusIndex;
+      const isReference = !isBusResetting && index === currentBusIndex - 1;
+      const isTarget = !isBusResetting && index === currentBusIndex;
+      const isFocused = isBusResetting ? index === 0 : busFocusIndex === index;
+      const isWrong = !isBusResetting && index === busWrongCardIndex;
+      const isRevealed = !isBusResetting && (isBase || isHistory || isWrong || isBusWon);
       let containerClass = '';
       if (isBusWon) {
         containerClass = 'opacity-100 scale-100 z-10';
       } else {
         containerClass = 'opacity-50 scale-90 grayscale drop-shadow-[0_18px_40px_rgba(0,0,0,0.45)]';
-        if (isReference) {
+        if (isWrong) {
           containerClass = 'opacity-100 scale-110 z-20';
+        } else if (isReference || (isBusResetting && isBase)) {
+          containerClass = busWrongCardIndex !== null && !isBusResetting
+            ? 'opacity-100 scale-100 z-10'
+            : 'opacity-100 scale-110 z-20';
         } else if (isTarget) {
           containerClass = 'opacity-100 scale-100 z-10';
-        } else if (isWrong) {
-          containerClass = 'opacity-100 scale-110 z-20';
         }
         if (isFocused) {
           containerClass += ' saturate-150 drop-shadow-[0_0_50px_rgba(248,113,113,0.45)]';
@@ -1776,7 +1780,7 @@ const initializeAdMob = useCallback(async () => {
         isWrong,
       };
     });
-  }, [busCards, currentBusIndex, busWrongCardIndex, isBusWon, busFocusIndex]);
+  }, [busCards, currentBusIndex, busWrongCardIndex, isBusResetting, isBusWon, busFocusIndex]);
   const remainingBusCards = useMemo(() => {
     if (isBusWon) return 0;
     const currentReveal = busWrongCardIndex !== null ? currentBusIndex + 1 : currentBusIndex;
@@ -1802,16 +1806,17 @@ const initializeAdMob = useCallback(async () => {
     if (busCards.length === 0) return;
     const container = busScrollRef.current;
     if (!container) return;
-    if (busWrongCardIndex !== null) {
+    if (busWrongCardIndex !== null && !isBusResetting) {
       const focusIndex = Math.max(0, Math.min(busCards.length - 1, busWrongCardIndex));
       setBusFocusIndex(focusIndex);
       const wrongCardEl = busCardRefs.current[focusIndex];
       wrongCardEl?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
       return;
     }
-    const previousIndex = Math.max(0, currentBusIndex - 1);
-    const targetIndex = Math.max(0, Math.min(busCards.length - 1, currentBusIndex));
-    setBusFocusIndex(targetIndex);
+    const effectiveBusIndex = isBusResetting ? 1 : currentBusIndex;
+    const previousIndex = Math.max(0, effectiveBusIndex - 1);
+    const targetIndex = Math.max(0, Math.min(busCards.length - 1, effectiveBusIndex));
+    setBusFocusIndex(isBusResetting ? 0 : targetIndex);
     const previousEl = busCardRefs.current[previousIndex];
     const targetEl = busCardRefs.current[targetIndex];
     if (previousEl && targetEl) {
@@ -1830,7 +1835,7 @@ const initializeAdMob = useCallback(async () => {
         container.scrollTo({ left: newScrollLeft, behavior: 'smooth' });
       }
     }
-  }, [currentBusIndex, phase, busCards.length, busWrongCardIndex]);
+  }, [currentBusIndex, phase, busCards.length, busWrongCardIndex, isBusResetting]);
   const shouldTrackBusProgressResize = phase === GamePhase.THE_BUS && settings.mode === GameMode.PHYSICAL && busMode === 'physical';
   useThrottledResize(recalcBusProgressScale, shouldTrackBusProgressResize);
   useEffect(() => {
@@ -2854,7 +2859,6 @@ const initializeAdMob = useCallback(async () => {
   const goToBusSelection = () => {
     resetBusState();
     triggerHaptic('majorLoss');
-    playSound('busEnter');
     const victim = findLoser();
     const driver = players.find(p => p.isDealer) || players[0];
     const title = getUniquePhrase('loser');
@@ -3099,7 +3103,6 @@ const initializeAdMob = useCallback(async () => {
   };
   const handleManualBusPassengerSelect = (passenger: Player) => {
     triggerHaptic('medium');
-    playSound('busEnter');
     const driver = players.find(p => p.isDealer) || players[0];
     setBusDriver(driver);
     resetBusState();
@@ -3160,6 +3163,7 @@ const initializeAdMob = useCallback(async () => {
     setBusCards(newBusCards);
     setCurrentBusIndex(1);
     setBusWrongCardIndex(null);
+    setIsBusResetting(false);
     setPhase(GamePhase.THE_BUS);
     setFeedback(null);
   };
@@ -3197,7 +3201,6 @@ const initializeAdMob = useCallback(async () => {
     if (!isSharedBusSelecting) return;
     triggerHaptic(partner ? 'heavy' : 'medium');
     if (partner) {
-      playSound('busEnter');
       const currentPassengers = busPassengers.length ? busPassengers : [findLoser()];
       const updatedPassengers = [...currentPassengers, partner];
       setBusPassengers(updatedPassengers);
@@ -3371,9 +3374,9 @@ const initializeAdMob = useCallback(async () => {
     }
     setIsBusEntrance(false);
     triggerHaptic('medium');
-    playSound('busEnter');
     setIsBusWon(false);
     setBusWrongCardIndex(null);
+    setIsBusResetting(false);
     setBusFocusIndex(null);
     setBusCards([]);
     setBusDeck([]);
@@ -3393,6 +3396,7 @@ const initializeAdMob = useCallback(async () => {
   };
   const restartBus = () => {
     setBusWrongCardIndex(null);
+    setIsBusResetting(false);
     const configuredBusLength = settings.busLength;
     // Recycle unrevealed cards from the previous failed attempt
     const unrevealed = busCards.slice(currentBusIndex + 1);
@@ -3448,6 +3452,7 @@ const initializeAdMob = useCallback(async () => {
     setIsBusDeckExhausted(false);
   };
   const handleBusGuess = (guess: 'HIGHER' | 'LOWER' | 'EQUAL') => {
+    if (busWrongCardIndex !== null || isBusResetting || isBusWon || isBusDeckExhausted) return;
     const prevCard = busCards[currentBusIndex - 1];
     let targetCard = busCards[currentBusIndex];
     let isHigher = targetCard.rank > prevCard.rank;
@@ -3524,8 +3529,8 @@ const initializeAdMob = useCallback(async () => {
       updatePlayers(Object.fromEntries(
         busPassengers.map(bp => [bp.id, (player: Player) => ({ ...player, drinksTaken: player.drinksTaken + sips })])
       ));
-      setTimeout(restartBus, 2500);
-      scheduleGameEvent('bus-fail-restart', 2500, { type: 'BUS_FAIL' });
+      scheduleGameEvent('bus-fail-flip', 2000, { type: 'BUS_FAIL_FLIP' });
+      scheduleGameEvent('bus-fail-restart', 2550, { type: 'BUS_FAIL' });
     }
   };
   const handlePhysicalBusGuess = (result: 'correct' | 'incorrect') => {
@@ -3585,6 +3590,9 @@ const initializeAdMob = useCallback(async () => {
           } else {
             startDigitalBus(event.passengers, { skipEntrance: true });
           }
+          return;
+        case 'BUS_FAIL_FLIP':
+          setIsBusResetting(true);
           return;
         case 'BUS_FAIL':
           restartBus();
@@ -6889,7 +6897,7 @@ const initializeAdMob = useCallback(async () => {
           >
             {busCardStates.map(({ card, index, isBase, isHistory, isReference, isFocused, isRevealed, containerClass, isWrong }) => (
               <div
-                key={`${busAttempts}-${index}`}
+                key={index}
                 className="animate-bus-card-deal flex-none flex flex-col items-center justify-center snap-center relative"
                 style={{ animationDelay: `${index * 0.08}s` }}
               >
@@ -6933,7 +6941,7 @@ const initializeAdMob = useCallback(async () => {
                       <Check size={16} className={settings.theme === UITheme.STARS ? "text-slate-100" : "text-white"} strokeWidth={4} />
                     </div>
                   )}
-                  {isWrong && !isBusWon && (
+                  {isWrong && !isBusWon && !isBusResetting && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-30">
                       <div className="bg-red-600 rounded-full p-2.5 shadow-2xl animate-stamp border-4 border-black no-calm-override">
                         <X size={36} className="text-white" strokeWidth={5} />
