@@ -497,11 +497,11 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
     const shape = 'rounded-full';
 
     if (isHovered) {
-      if (isMetro) return `${shape} ring-4 ring-[var(--theme-accent,#fb7185)] shadow-[4px_4px_0_rgba(0,0,0,1)] grayscale-0 opacity-100`;
-      if (isCalm) return `${shape} ring-4 ring-[var(--theme-accent,#fb7185)]/60 shadow-[0_10px_25px_var(--theme-accent-glow,rgba(251,113,133,0.3))] grayscale-0 opacity-100`;
-      if (isBeer) return `${shape} ring-4 ring-amber-400/80 shadow-[0_10px_25px_rgba(245,158,11,0.7)] grayscale-0 opacity-100`;
-      if (isStars) return `${shape} ring-4 ring-slate-200 shadow-[0_10px_25px_rgba(226,232,240,0.8)] grayscale-0 opacity-100`;
-      return `${shape} ring-4 ring-emerald-400/50 shadow-[0_10px_25px_rgba(52,211,153,0.6)] grayscale-0 opacity-100`;
+      if (isMetro) return `${shape} border-2 border-[var(--theme-accent,#fb7185)] shadow-[4px_4px_0_rgba(0,0,0,1)] grayscale-0 opacity-100`;
+      if (isCalm) return `${shape} border-2 border-[var(--theme-accent,#fb7185)]/60 shadow-[0_10px_25px_var(--theme-accent-glow,rgba(251,113,133,0.3))] grayscale-0 opacity-100`;
+      if (isBeer) return `${shape} border-2 border-amber-400/80 shadow-[0_10px_25px_rgba(245,158,11,0.7)] grayscale-0 opacity-100`;
+      if (isStars) return `${shape} border-2 border-slate-200 shadow-[0_10px_25px_rgba(226,232,240,0.8)] grayscale-0 opacity-100`;
+      return `${shape} border-2 border-emerald-400/50 shadow-[0_10px_25px_rgba(52,211,153,0.6)] grayscale-0 opacity-100`;
     }
 
     if (isSource) {
@@ -548,11 +548,11 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
   const getDragAvatarRingClasses = (isHovered: boolean) => {
     const shape = 'rounded-full';
     if (isHovered) {
-      if (isMetro) return `${shape} scale-110 border-4 border-[var(--theme-accent,#fb7185)] shadow-[4px_4px_0_rgba(0,0,0,1)]`;
-      if (isCalm) return `${shape} scale-110 border-4 border-[var(--theme-accent,#fb7185)] shadow-[0_0_25px_var(--theme-accent-glow,rgba(251,113,133,0.3))]`;
-      if (isBeer) return `${shape} scale-110 border-4 border-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.8)]`;
-      if (isStars) return `${shape} scale-110 border-4 border-slate-200 shadow-[0_0_35px_rgba(226,232,240,0.85)]`;
-      return `${shape} scale-110 border-4 border-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.8)]`;
+      if (isMetro) return `${shape} border-2 border-[var(--theme-accent,#fb7185)] shadow-[4px_4px_0_rgba(0,0,0,1)]`;
+      if (isCalm) return `${shape} border-2 border-[var(--theme-accent,#fb7185)] shadow-[0_0_25px_var(--theme-accent-glow,rgba(251,113,133,0.3))]`;
+      if (isBeer) return `${shape} border-2 border-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.8)]`;
+      if (isStars) return `${shape} border-2 border-slate-200 shadow-[0_0_35px_rgba(226,232,240,0.85)]`;
+      return `${shape} border-2 border-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.8)]`;
     }
     if (isMetro) return `${shape} border-2 border-zinc-400`;
     if (isBeer) return `${shape} border-2 border-amber-500/40`;
@@ -730,6 +730,7 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
                           <PlayerAvatar
                             player={m.player}
                             size="custom"
+                            showBorder={false}
                             theme={theme}
                             className="w-full h-full text-xl sm:text-2xl"
                           />
@@ -821,6 +822,7 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
                         <PlayerAvatar
                           player={p}
                           size="custom"
+                          showBorder={false}
                           theme={theme}
                           className={`w-full h-full ${!isEffectivelyHovered && isSource ? 'grayscale' : ''}`}
                         />
@@ -874,6 +876,7 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
                 <PlayerAvatar
                   player={draggingPlayer}
                   size="custom"
+                  showBorder={false}
                   theme={theme}
                   className="w-full h-full text-xl"
                 />

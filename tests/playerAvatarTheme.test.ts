@@ -35,4 +35,26 @@ describe('PlayerAvatar Theme Support', () => {
   it('keeps the dev-mode border as a centralized avatar state', () => {
     expect(content).toContain("const borderClass = isDev ? 'border-2 border-green-400/70' : PLAYER_AVATAR_BORDER_CLASS");
   });
+
+  it('enforces strict uniform 2px profile picture outlines without stacked borders or ring-4', () => {
+    expect(content).toContain('showBorder = true');
+    expect(content).not.toContain('ring-4');
+    expect(content).not.toContain('0 0 0 3px');
+
+    const appContent = fs.readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf-8');
+    const modalContent = fs.readFileSync(path.resolve(__dirname, '../components/modals/PyramidMatchModal.tsx'), 'utf-8');
+
+    const appDragFn = appContent.match(/const getDragAvatarRingClasses = [\s\S]*?\n  \}, \[settings\.theme\]\);/)?.[0] || '';
+    const modalDragFn = modalContent.match(/const getDragAvatarRingClasses = [\s\S]*?\n  \};/)?.[0] || '';
+    const modalTargetFn = modalContent.match(/const getTargetAvatarFrameClasses = [\s\S]*?\n  \};/)?.[0] || '';
+
+    expect(appDragFn).toBeTruthy();
+    expect(modalDragFn).toBeTruthy();
+    expect(modalTargetFn).toBeTruthy();
+    expect(appDragFn).not.toContain('border-4');
+    expect(modalDragFn).not.toContain('border-4');
+    expect(modalTargetFn).not.toContain('ring-4');
+    expect(appContent).toContain('showBorder={false}');
+    expect(modalContent).toContain('showBorder={false}');
+  });
 });

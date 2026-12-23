@@ -164,6 +164,16 @@ describe('Settings & Modals Theme Harmony', () => {
 
     // Switching styles also closes the card style preview menu
     expect(appContent).toMatch(/onUnlock:\s*async\s*\(\)\s*=>[\s\S]*?handleDeckPreviewBack\(\);/);
+
+    // Both Berichten and Card Style Preview overlays use opaque-modal-overlay instead of semi-transparent bg-slate-900
+    expect(appContent).toMatch(/isPhraseEditorOpen && \([\s\S]*?opaque-modal-overlay/);
+    expect(appContent).toMatch(/previewDeckStyle && \([\s\S]*?opaque-modal-overlay/);
+    expect(appContent).not.toMatch(/isPhraseEditorOpen && \([\s\S]*?z-20 bg-slate-900/);
+    expect(appContent).not.toMatch(/previewDeckStyle && \([\s\S]*?z-20 bg-slate-900/);
+
+    // Accent color direct updates preserve theme-transition for smooth animations
+    expect(appContent).not.toContain("root.classList.remove('theme-transition')");
+    expect(appContent).toContain("root.classList.add('theme-transition')");
   });
 });
 

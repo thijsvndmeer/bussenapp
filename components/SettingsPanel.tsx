@@ -672,7 +672,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                         }}
                       >
                         <div 
-                          className={`w-full h-full rounded-sm opacity-60 no-calm-override ${
+                          className={`w-full h-full rounded-sm opacity-60 transition-[background-color,box-shadow] duration-500 ease-out no-calm-override ${
                             isLineBlueish
                               ? 'bg-teal-400 shadow-[0_0_8px_rgba(45,212,191,0.7)]'
                               : 'bg-blue-500 shadow-[0_0_8px_rgba(59,130,246,0.7)]'

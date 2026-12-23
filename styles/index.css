@@ -16,10 +16,35 @@
   inherits: true;
   initial-value: hsl(270, 70%, 65%);
 }
+@property --theme-btn-text {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #ffffff;
+}
+@property --theme-btn-sec-text {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: #f3f4f6;
+}
+@property --theme-card-border-color {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: rgba(255, 255, 255, 0.1);
+}
 @property --theme-tertiary {
   syntax: '<color>';
   inherits: true;
   initial-value: #f59e0b;
+}
+@property --calm-bg-blob-1 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: hsla(352, 80%, 55%, 0.5);
+}
+@property --calm-bg-blob-2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: hsla(172, 80%, 55%, 0.4);
 }
 
 html,
@@ -103,6 +128,16 @@ input:disabled,
 }
 .animate-stamp {
   animation: stamp 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) 0.4s both;
+}
+
+@keyframes sips-pin-stamp {
+  0% { opacity: 0; transform: translateY(-28px) scale(2.1) rotate(-8deg); }
+  25% { opacity: 1; transform: translateY(4px) scale(0.92) rotate(3deg); }
+  55% { transform: translateY(-3px) scale(1.08) rotate(-3deg); }
+  100% { opacity: 1; transform: translateY(0) scale(1) rotate(-2deg); }
+}
+.animate-sips-stamp {
+  animation: sips-pin-stamp 0.55s cubic-bezier(0.175, 0.885, 0.32, 1.275) 0.25s both;
 }
 
 @keyframes confetti-fall {
@@ -263,7 +298,8 @@ input:disabled,
 .theme-calm {
   --theme-bg: #0b0d19;
   --theme-card-bg: rgba(22, 27, 51, 0.65);
-  --theme-card-border: 1px solid rgba(251, 205, 83, 0.15);
+  --theme-card-border-color: rgba(251, 205, 83, 0.15);
+  --theme-card-border: 1px solid var(--theme-card-border-color);
   --theme-font: 'Outfit', sans-serif;
   --theme-text: #e2e8f0;
   --theme-text-secondary: #94a3b8;
@@ -322,7 +358,36 @@ input:disabled,
 
 /* Ambient and transition styles */
 .theme-transition {
-  transition: background-color 0.5s ease, background-image 0.5s ease, border-color 0.5s ease, color 0.3s ease;
+  transition:
+    --theme-accent 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    --theme-accent-glow 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    --theme-btn-bg 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    --theme-btn-text 0.45s cubic-bezier(0.22, 1, 0.36, 1),
+    --theme-btn-sec-text 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    --theme-card-border-color 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    --theme-tertiary 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.5s ease,
+    border-color 0.5s ease,
+    color 0.3s ease;
+}
+
+/* Fully opaque overlay windows (Berichten & Card Style Preview) */
+.opaque-modal-overlay {
+  background: #0f172a !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.theme-metro .opaque-modal-overlay {
+  background: #161616 !important;
+}
+.theme-calm .opaque-modal-overlay {
+  background: #13182e !important;
+}
+.theme-beer .opaque-modal-overlay {
+  background: #022b12 !important;
+}
+.theme-stars .opaque-modal-overlay {
+  background: #080b14 !important;
 }
 
 @keyframes rise-bubbles {

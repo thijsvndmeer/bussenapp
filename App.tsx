@@ -618,13 +618,14 @@ const CalmAccentColorPicker: React.FC<CalmAccentColorPickerProps> = React.memo((
     const yiq = (rgb.r * 299 + rgb.g * 587 + rgb.b * 114) / 1000;
     const btnTextColor = yiq >= 165 ? '#090514' : '#ffffff';
     const root = document.documentElement;
-    root.classList.remove('theme-transition');
+    root.classList.add('theme-transition');
     root.style.setProperty('--theme-accent', hex);
     root.style.setProperty('--theme-accent-glow', `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.25)`);
     root.style.setProperty('--theme-btn-bg', hex);
     root.style.setProperty('--theme-btn-text', btnTextColor);
     root.style.setProperty('--theme-btn-sec-text', hex);
-    root.style.setProperty('--theme-card-border', `1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.15)`);
+    root.style.setProperty('--theme-card-border-color', `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.15)`);
+    root.style.setProperty('--theme-card-border', '1px solid var(--theme-card-border-color)');
   };
 
   // While sliding: update ONLY the local slider thumb hue.
@@ -721,7 +722,7 @@ const CalmAccentColorPicker: React.FC<CalmAccentColorPickerProps> = React.memo((
         <button
           onClick={handlePickerButtonClick}
           title={t('Aangepast')}
-          className={`w-8 h-8 rounded-full relative transition-all active:scale-90 border-2 flex items-center justify-center ${
+          className={`w-8 h-8 rounded-full relative transition-all duration-500 ease-out active:scale-90 border-2 flex items-center justify-center ${
             isPickerSelected ? 'border-white scale-110 shadow-[0_0_15px_rgba(255,255,255,0.4)]' : 'border-transparent opacity-60 hover:opacity-100'
           }`}
           style={{ backgroundColor: committedColor }}
@@ -1158,7 +1159,7 @@ const App: React.FC = () => {
   // Round 1-4 State
   const [activePlayerIndex, setActivePlayerIndex] = useState(0);
   const [roundStep, setRoundStep] = useState<RoundStep>(RoundStep.RED_BLACK);
-  const [feedback, setFeedback] = useState<{ text: string, type: 'success' | 'error' | 'neutral' | 'info' } | null>(null);
+  const [feedback, setFeedback] = useState<{ text: string; type: 'success' | 'error' | 'neutral' | 'info'; sips?: number; subtitle?: string } | null>(null);
   const [lastDrawnCard, setLastDrawnCard] = useState<Card | null>(null);
   const [isWaitingForNextPlayer, setIsWaitingForNextPlayer] = useState(false);
   const [pyramidMode, setPyramidMode] = useState<'physical' | 'digital'>(
@@ -1432,26 +1433,20 @@ const initializeAdMob = useCallback(async () => {
     root.classList.remove('theme-classic', 'theme-metro', 'theme-calm', 'theme-beer', 'theme-stars');
     root.classList.add(`theme-${settings.theme}`, 'theme-transition');
 
-    // Clear all theme inline overrides before applying the active theme so no tokens leak across switches
+    // Clear non-transitioned layout/surface inline overrides before applying the active theme
+    // (keep color tokens set in-place so @property transitions interpolate smoothly instead of snapping)
     [
       '--theme-bg-base',
       '--theme-bg-void',
       '--theme-bg',
       '--theme-card-bg',
-      '--theme-card-border',
       '--theme-card-border-glow',
-      '--theme-accent',
       '--theme-accent-secondary',
       '--theme-accent-gradient',
-      '--theme-accent-glow',
-      '--theme-tertiary',
       '--theme-accent-tertiary',
       '--theme-starlight-gold',
       '--theme-cosmic-cyan',
-      '--theme-btn-bg',
-      '--theme-btn-text',
       '--theme-btn-sec-bg',
-      '--theme-btn-sec-text',
       '--theme-surface-glass',
       '--theme-surface-border',
       '--theme-border-radius',
@@ -1478,13 +1473,15 @@ const initializeAdMob = useCallback(async () => {
       root.style.setProperty('--theme-btn-bg', accentHex);
       root.style.setProperty('--theme-btn-text', btnTextColor);
       root.style.setProperty('--theme-btn-sec-text', accentHex);
-      root.style.setProperty('--theme-card-border', `1px solid rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.15)`);
+      root.style.setProperty('--theme-card-border-color', `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0.15)`);
+      root.style.setProperty('--theme-card-border', '1px solid var(--theme-card-border-color)');
       root.style.setProperty('--theme-border-radius', '20px');
       root.style.removeProperty('--theme-accent-gradient');
       root.style.removeProperty('--theme-accent-secondary');
       root.style.removeProperty('--theme-tertiary');
       root.style.removeProperty('--theme-accent-tertiary');
     } else if (settings.theme === UITheme.STARS) {
+      root.style.removeProperty('--theme-card-border-color');
       root.style.setProperty('--theme-bg-base', '#010005');
       root.style.setProperty('--theme-bg-void', 'radial-gradient(circle at 50% 0%, #0c101c 0%, #04060c 45%, #010005 100%)');
       root.style.setProperty('--theme-bg', '#010005');
@@ -1507,6 +1504,8 @@ const initializeAdMob = useCallback(async () => {
       root.style.removeProperty('--theme-tertiary');
       root.style.removeProperty('--theme-accent-tertiary');
     } else if (settings.theme === UITheme.METRO) {
+      root.style.removeProperty('--theme-btn-text');
+      root.style.removeProperty('--theme-card-border-color');
       root.style.setProperty('--theme-accent', '#fb7185');
       root.style.setProperty('--theme-accent-glow', 'rgba(251, 113, 133, 0.15)');
       root.style.setProperty('--theme-btn-bg', '#fb7185');
@@ -1518,6 +1517,8 @@ const initializeAdMob = useCallback(async () => {
       root.style.removeProperty('--theme-tertiary');
       root.style.removeProperty('--theme-accent-tertiary');
     } else if (settings.theme === UITheme.BEER) {
+      root.style.removeProperty('--theme-btn-text');
+      root.style.removeProperty('--theme-card-border-color');
       root.style.setProperty('--theme-accent', '#ff3333');
       root.style.setProperty('--theme-accent-glow', 'rgba(255, 51, 51, 0.4)');
       root.style.setProperty('--theme-tertiary', '#f59e0b');
@@ -1540,6 +1541,8 @@ const initializeAdMob = useCallback(async () => {
       root.style.removeProperty('--theme-btn-bg');
       root.style.removeProperty('--theme-btn-sec-text');
       root.style.removeProperty('--theme-card-border');
+      root.style.removeProperty('--theme-card-border-color');
+      root.style.removeProperty('--theme-btn-text');
       root.style.removeProperty('--theme-border-radius');
     }
   }, [settings.theme, settings.calmAccentColor]);
@@ -2235,7 +2238,7 @@ const initializeAdMob = useCallback(async () => {
       triggerHaptic('success');
       playSound('success');
       const phrase = getUniquePhrase('success');
-      setFeedback({ text: `${t(phrase)} ${t("Correct!")}`, type: 'success' });
+      setFeedback({ text: t(phrase), subtitle: t("Correct!"), type: 'success' });
       setShowConfetti(true);
       playSound('celebrate');
     } else {
@@ -2243,7 +2246,7 @@ const initializeAdMob = useCallback(async () => {
       triggerShake();
       playSound('fail');
       const phrase = getUniquePhrase('failure');
-      setFeedback({ text: `${t(phrase)} ${t("drink zelf")} ${getSipsText(sips)}.`, type: 'error' });
+      setFeedback({ text: t(phrase), subtitle: t("Drink zelf"), sips, type: 'error' });
     }
     updatePlayer(currentPlayer.id, player => ({
       ...player,
@@ -2349,7 +2352,7 @@ const initializeAdMob = useCallback(async () => {
       triggerHaptic('success');
       playSound('success');
       const phrase = getUniquePhrase('success');
-      setFeedback({ text: `${t(phrase)} ${t("Correct!")}`, type: 'success' });
+      setFeedback({ text: t(phrase), subtitle: t("Correct!"), type: 'success' });
       setShowConfetti(true);
       playSound('celebrate');
     } else {
@@ -2357,7 +2360,7 @@ const initializeAdMob = useCallback(async () => {
       triggerShake();
       playSound('fail');
       const phrase = getUniquePhrase('failure');
-      setFeedback({ text: `${t(phrase)} ${t("Drink zelf")} ${getSipsText(sips)}.`, type: 'error' });
+      setFeedback({ text: t(phrase), subtitle: t("Drink zelf"), sips, type: 'error' });
     }
     const cardToAdd = { ...card, roundIndex: card.roundIndex ?? currentPlayer.hand.length };
     updatePlayer(currentPlayer.id, player => ({
@@ -2381,7 +2384,7 @@ const initializeAdMob = useCallback(async () => {
       playSound('disco');
       setShowConfetti(true);
       setIsDiscoActive(true);
-      setFeedback({ text: `${t("DISCO! Iedereen behalve")} ${currentPlayer.name} ${t("drinkt 1 slok.")}`, type: 'success' });
+      setFeedback({ text: `${t("DISCO! Iedereen behalve")} ${currentPlayer.name} ${t("drinkt 1 slok.")}`, subtitle: 'DISCO!', type: 'success' });
       const updates = players.reduce<Record<string, (player: Player) => Player>>((acc, player, idx) => {
         acc[player.id] = idx === activePlayerIndex
           ? current => ({ ...current, drinksDistributed: current.drinksDistributed + Math.max(0, players.length - 1) })
@@ -2395,7 +2398,7 @@ const initializeAdMob = useCallback(async () => {
       playSound('fail');
       const sips = roundStep;
       const phrase = getUniquePhrase('failure');
-      setFeedback({ text: `${t(phrase)} ${t("Jammer! Drink zelf")} ${getSipsText(sips)}.`, type: 'error' });
+      setFeedback({ text: t(phrase), subtitle: t("Drink zelf"), sips, type: 'error' });
       updatePlayer(currentPlayer.id, player => ({
         ...player,
         drinksTaken: player.drinksTaken + sips,
@@ -3236,11 +3239,11 @@ const initializeAdMob = useCallback(async () => {
   const getDragAvatarRingClasses = useCallback((isHovered: boolean) => {
     const shape = 'rounded-full';
     if (isHovered) {
-      if (settings.theme === UITheme.METRO) return `${shape} scale-110 border-4 border-[var(--theme-accent,#fb7185)] shadow-[4px_4px_0_rgba(0,0,0,1)]`;
-      if (settings.theme === UITheme.CALM) return `${shape} scale-110 border-4 border-[var(--theme-accent,#fb7185)] shadow-[0_0_25px_var(--theme-accent-glow,rgba(251,113,133,0.3))]`;
-      if (settings.theme === UITheme.BEER) return `${shape} scale-110 border-4 border-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.8)]`;
-      if (settings.theme === UITheme.STARS) return `${shape} scale-110 border-4 border-slate-200 shadow-[0_0_35px_rgba(226,232,240,0.85)]`;
-      return `${shape} scale-110 border-4 border-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.8)]`;
+      if (settings.theme === UITheme.METRO) return `${shape} border-2 border-[var(--theme-accent,#fb7185)] shadow-[4px_4px_0_rgba(0,0,0,1)]`;
+      if (settings.theme === UITheme.CALM) return `${shape} border-2 border-[var(--theme-accent,#fb7185)] shadow-[0_0_25px_var(--theme-accent-glow,rgba(251,113,133,0.3))]`;
+      if (settings.theme === UITheme.BEER) return `${shape} border-2 border-amber-400 shadow-[0_0_30px_rgba(245,158,11,0.8)]`;
+      if (settings.theme === UITheme.STARS) return `${shape} border-2 border-slate-200 shadow-[0_0_35px_rgba(226,232,240,0.85)]`;
+      return `${shape} border-2 border-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.8)]`;
     }
     if (settings.theme === UITheme.METRO) return `${shape} border-2 border-zinc-400`;
     if (settings.theme === UITheme.BEER) return `${shape} border-2 border-amber-500/40`;
@@ -3501,7 +3504,7 @@ const initializeAdMob = useCallback(async () => {
     }
     if (correct) {
       triggerHaptic('success');
-      playSound('busStep');
+      playSound('busStep', { stepIndex: currentBusIndex });
       if (currentBusIndex === busCards.length - 1) {
         setIsBusWon(true);
         playSound('celebrate');
@@ -3522,7 +3525,7 @@ const initializeAdMob = useCallback(async () => {
       playSound('busFail');
       const sips = currentBusIndex + 1;
       const phrase = getUniquePhrase('failure');
-      setFeedback({ text: `${t(phrase)} ${getSipsText(sips)} & ${t("Opnieuw!")}`, type: 'error' });
+      setFeedback({ text: t(phrase), subtitle: t("Opnieuw!"), sips, type: 'error' });
       setBusWrongCardIndex(currentBusIndex);
       setBusSipsTaken(prev => prev + sips);
       setBusAttempts(prev => prev + 1);
@@ -3538,7 +3541,7 @@ const initializeAdMob = useCallback(async () => {
     triggerHaptic('heavy');
     if (result === 'correct') {
       triggerHaptic('success');
-      playSound('busStep');
+      playSound('busStep', { stepIndex: physicalBusPosition - 1 });
       const nextPosition = Math.min(settings.busLength, physicalBusPosition + 1);
       if (nextPosition >= settings.busLength) {
         setIsBusWon(true);
@@ -3563,7 +3566,7 @@ const initializeAdMob = useCallback(async () => {
     playSound('busFail');
     const sips = physicalBusPosition;
     const phrase = getUniquePhrase('failure');
-    setFeedback({ text: `${t(phrase)} ${getSipsText(sips)} & ${t("opnieuw!")}`, type: 'error' });
+    setFeedback({ text: t(phrase), subtitle: t("Opnieuw!"), sips, type: 'error' });
     setBusSipsTaken(prev => prev + sips);
     setBusAttempts(prev => prev + 1);
     updatePlayers(Object.fromEntries(
@@ -3634,6 +3637,89 @@ const initializeAdMob = useCallback(async () => {
       lang={lang}
     />
   );
+  const renderFeedbackBanner = () => {
+    if (!feedback) return null;
+    const isPositive = feedback.type === 'success' || feedback.type === 'info';
+    const isMetro = settings.theme === UITheme.METRO;
+    const isStars = settings.theme === UITheme.STARS;
+
+    const surfaceClass = isMetro
+      ? `rounded-none border-2 ${isPositive ? 'border-emerald-400 bg-[#071510]' : 'border-red-500 bg-[#16080b]'} shadow-[6px_6px_0_rgba(0,0,0,0.95)]`
+      : isStars
+        ? `rounded-2xl border ${isPositive ? 'border-emerald-400/45 border-t-emerald-300/65 bg-gradient-to-b from-[#071c15]/95 to-[#040c09]/95 shadow-[0_18px_45px_rgba(0,0,0,0.75),0_0_32px_rgba(16,185,129,0.22)]' : 'border-red-400/45 border-t-red-300/65 bg-gradient-to-b from-[#230910]/95 to-[#0c0407]/95 shadow-[0_18px_45px_rgba(0,0,0,0.75),0_0_32px_rgba(239,68,68,0.24)]'}`
+        : `rounded-2xl border ${isPositive ? 'border-emerald-400/55 border-t-emerald-300/75 bg-gradient-to-b from-emerald-900/95 via-emerald-950/95 to-[#041f16]/95 shadow-[0_18px_45px_rgba(0,0,0,0.6),0_0_34px_rgba(16,185,129,0.28)]' : 'border-red-400/55 border-t-red-300/75 bg-gradient-to-b from-red-900/95 via-red-950/95 to-[#29060b]/95 shadow-[0_18px_45px_rgba(0,0,0,0.6),0_0_34px_rgba(239,68,68,0.32)]'}`;
+
+    const railClass = isPositive
+      ? 'bg-gradient-to-b from-emerald-300 via-emerald-400 to-emerald-600'
+      : 'bg-gradient-to-b from-red-300 via-red-500 to-red-700';
+
+    const iconWrapClass = isPositive
+      ? 'bg-emerald-500/20 border-emerald-300/45 text-emerald-200'
+      : 'bg-red-500/20 border-red-400/45 text-red-200';
+
+    const sipsBadgeClass = isMetro
+      ? 'rounded-none bg-red-500/25 border border-red-500 text-red-100'
+      : 'rounded-xl bg-red-500/20 border border-red-400/40 text-red-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]';
+
+    return (
+      <div
+        key={`${feedback.type}-${feedback.text}-${feedback.sips ?? ''}`}
+        className={`relative overflow-hidden backdrop-blur-xl px-4 py-3.5 pl-5 no-calm-override ${
+          isPositive ? 'animate-feedback-success' : 'animate-feedback-error'
+        } ${surfaceClass}`}
+      >
+        {/* Left accent rail */}
+        <div aria-hidden="true" className={`pointer-events-none absolute left-0 top-0 bottom-0 w-1 ${railClass}`} />
+        {/* Top specular sheen */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent ${
+            isPositive ? 'via-emerald-300/70' : 'via-red-300/70'
+          } to-transparent`}
+        />
+        {/* Soft ambient radial glow behind medallion */}
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute -left-6 top-1/2 -translate-y-1/2 w-28 h-28 rounded-full blur-2xl opacity-35 ${
+            isPositive ? 'bg-emerald-400' : 'bg-red-500'
+          }`}
+        />
+
+        <div className="relative z-10 flex items-center gap-3.5">
+          <div
+            className={`w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] ${iconWrapClass}`}
+          >
+            {isPositive ? (
+              <Check size={22} strokeWidth={3} />
+            ) : (
+              <X size={22} strokeWidth={3} />
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0 text-left">
+            <div className="font-black text-base sm:text-lg text-white leading-snug break-words">
+              {feedback.text}
+            </div>
+            {feedback.subtitle && (
+              <div
+                className={`text-[11px] font-black uppercase tracking-[0.18em] mt-0.5 ${
+                  isPositive ? 'text-emerald-200/85' : 'text-red-200/80'
+                }`}
+              >
+                {feedback.subtitle}
+              </div>
+            )}
+          </div>
+
+          {feedback.sips ? (
+            <div className={`shrink-0 font-black text-xs sm:text-sm uppercase tracking-wider px-3 py-1.5 tabular-nums whitespace-nowrap ${sipsBadgeClass}`}>
+              {getSipsText(feedback.sips)}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
   const renderColorPickerModal = () => null;
   const renderQuitModal = () => (
     <QuitConfirmModal
@@ -3878,10 +3964,11 @@ const initializeAdMob = useCallback(async () => {
                                   style={{ background: 'conic-gradient(from 0deg, #f59e0b, #ef4444, #f59e0b)' }}
                                 />
                               )}
-                              <div className={`w-full h-full rounded-full overflow-hidden flex items-center justify-center relative z-10 ${isLoser ? 'm-[1px] w-[calc(100%-2px)] h-[calc(100%-2px)]' : 'border border-amber-500'}`}>
+                              <div className={`w-full h-full rounded-full overflow-hidden flex items-center justify-center relative z-10 ${isLoser ? 'p-[2px]' : 'border-2 border-amber-500'}`}>
                                 <PlayerAvatar
                                   player={p}
                                   size="custom"
+                                  showBorder={false}
                                   className="w-full h-full text-[9px]"
                                   theme={settings.theme}
                                 />
@@ -3924,7 +4011,7 @@ const initializeAdMob = useCallback(async () => {
                       const isSingleLoser = victim && currentPlayerObj?.id === victim.id;
                       return (
                         <div className={`w-5 h-5 rounded-full relative overflow-hidden flex items-center justify-center shrink-0 ${
-                          isSingleLoser ? 'p-[1px]' : 'border border-amber-500'
+                          isSingleLoser ? 'p-[2px]' : 'border-2 border-amber-500'
                         }`}>
                           {isSingleLoser && (
                             <div 
@@ -3936,6 +4023,7 @@ const initializeAdMob = useCallback(async () => {
                             <PlayerAvatar
                               player={currentPlayerObj}
                               size="custom"
+                              showBorder={false}
                               className="w-full h-full text-[9px]"
                               theme={settings.theme}
                             />
@@ -4713,9 +4801,9 @@ const initializeAdMob = useCallback(async () => {
 
               {/* Phrase Editor Overlay */}
               {isPhraseEditorOpen && (
-                <div className={`absolute inset-0 z-20 bg-slate-900 flex flex-col rounded-3xl overflow-hidden ${isPhraseEditorClosing ? 'animate-slide-right-exit pointer-events-none' : 'animate-slide-left-enter'}`}>
+                <div className={`absolute inset-0 z-20 opaque-modal-overlay flex flex-col rounded-[inherit] overflow-hidden ${isPhraseEditorClosing ? 'animate-slide-right-exit pointer-events-none' : 'animate-slide-left-enter'}`}>
                   {/* Header */}
-                  <div className="flex justify-between items-center border-b border-slate-800 p-6 shrink-0 bg-slate-900">
+                  <div className="flex justify-between items-center border-b border-slate-800 p-6 shrink-0">
                     <h3 className="text-xl font-black text-white uppercase tracking-wider">{t("Berichten")} ({lang.toUpperCase()})</h3>
                     <button
                       onClick={handlePhraseEditorBack}
@@ -4727,7 +4815,7 @@ const initializeAdMob = useCallback(async () => {
                     </button>
                   </div>
                   {/* Category Filter */}
-                  <div className="px-6 py-3 bg-slate-900 border-b border-slate-800 shrink-0">
+                  <div className="px-6 py-3 border-b border-slate-800 shrink-0">
                     <div className="flex bg-slate-800 p-1 rounded-2xl gap-1 border border-slate-700">
                       {(['success', 'failure', 'loser'] as PhraseCategory[]).map(cat => (
                         <button
@@ -4748,7 +4836,7 @@ const initializeAdMob = useCallback(async () => {
                   <ScrollIndicatorContainer
                     orientation="vertical"
                     theme={settings.theme}
-                    className="flex-1 min-h-0 bg-slate-900"
+                    className="flex-1 min-h-0"
                     scrollClassName="px-6 py-4 space-y-2.5"
                   >
                     {(() => {
@@ -4774,7 +4862,7 @@ const initializeAdMob = useCallback(async () => {
                     })()}
                   </ScrollIndicatorContainer>
                   {/* Add Input & Reset */}
-                  <div className="p-6 border-t border-slate-800 bg-slate-900 space-y-3 shrink-0">
+                  <div className="p-6 border-t border-slate-800 space-y-3 shrink-0">
                     <div className="flex gap-2">
                       <input
                         type="text"
@@ -4830,9 +4918,9 @@ const initializeAdMob = useCallback(async () => {
               )}
               {/* Card Style Preview Overlay (uses identical UI architecture to Berichten overlay) */}
               {previewDeckStyle && (
-                <div className={`absolute inset-0 z-20 bg-slate-900 flex flex-col rounded-3xl overflow-hidden ${isDeckPreviewClosing ? 'animate-slide-right-exit pointer-events-none' : 'animate-slide-left-enter'}`}>
+                <div className={`absolute inset-0 z-20 opaque-modal-overlay flex flex-col rounded-[inherit] overflow-hidden ${isDeckPreviewClosing ? 'animate-slide-right-exit pointer-events-none' : 'animate-slide-left-enter'}`}>
                   {/* Header */}
-                  <div className="flex justify-between items-center border-b border-slate-800 p-6 shrink-0 bg-slate-900">
+                  <div className="flex justify-between items-center border-b border-slate-800 p-6 shrink-0">
                     <h3 className="text-xl font-black text-white uppercase tracking-wider">
                       {t("Card Style Preview")}
                     </h3>
@@ -4847,7 +4935,7 @@ const initializeAdMob = useCallback(async () => {
                   </div>
 
                   {/* Style Switcher Bar (identical to Berichten category tabs) */}
-                  <div className="px-6 py-3 bg-slate-900 border-b border-slate-800 shrink-0">
+                  <div className="px-6 py-3 border-b border-slate-800 shrink-0">
                     <div className="flex bg-slate-800 p-1 rounded-2xl gap-1 border border-slate-700 overflow-x-auto no-scrollbar">
                       {[
                         CardStyle.MODERN,
@@ -4881,7 +4969,7 @@ const initializeAdMob = useCallback(async () => {
                   <ScrollIndicatorContainer
                     orientation="vertical"
                     theme={settings.theme}
-                    className="flex-1 min-h-0 bg-slate-900"
+                    className="flex-1 min-h-0"
                     scrollClassName="px-6 py-4"
                   >
                     <div className="grid grid-cols-2 gap-3.5 pb-2">
@@ -4901,7 +4989,7 @@ const initializeAdMob = useCallback(async () => {
                   </ScrollIndicatorContainer>
 
                   {/* Action Footer */}
-                  <div className="p-6 border-t border-slate-800 bg-slate-900 shrink-0">
+                  <div className="p-6 border-t border-slate-800 shrink-0">
                     <button
                       onClick={() => {
                         if (settings.cardStyle === previewDeckStyle) {
@@ -5448,16 +5536,7 @@ const initializeAdMob = useCallback(async () => {
         <div className="flex-none w-full max-w-md mx-auto pt-2 pb-6 px-2 relative z-20">
           {feedback ? (
             <div className="space-y-4">
-              <div
-                key={feedback.text}
-                className={`p-4 rounded-2xl text-center font-black text-lg border-2 shadow-2xl backdrop-blur-md ${
-                  feedback.type === 'success'
-                    ? 'bg-emerald-950/90 border-emerald-400 text-emerald-100 shadow-[0_0_35px_rgba(16,185,129,0.3)] animate-feedback-success'
-                    : 'bg-red-950/90 border-red-400 text-white shadow-[0_0_35px_rgba(239,68,68,0.3)] animate-feedback-error'
-                }`}
-              >
-                {feedback.text}
-              </div>
+              {renderFeedbackBanner()}
               <button 
                 onClick={() => dispatchGameEvent({ type: 'NEXT_PLAYER' })} 
                 className="w-full bg-white hover:bg-slate-100 text-slate-900 py-4 rounded-2xl font-black text-lg shadow-lg active:scale-95 transition-transform flex items-center justify-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-300 delay-100 fill-mode-both"
@@ -5860,7 +5939,7 @@ const initializeAdMob = useCallback(async () => {
                             <div className={`w-9 h-9 flex items-center justify-center relative shrink-0 transition-all duration-300 ${jumpingBusPlayer?.id === p.id ? 'opacity-0 scale-50 pointer-events-none' : ''}`}>
                               {/* Selected Outer Halo */}
                               {isSelected && (
-                                <div className="absolute -inset-[2px] rounded-full ring-2 ring-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.6)] pointer-events-none z-20 animate-in fade-in zoom-in-95 duration-200" />
+                                <div className="absolute inset-0 rounded-full shadow-[0_0_12px_rgba(251,191,36,0.75)] pointer-events-none z-20 animate-in fade-in zoom-in-95 duration-200" />
                               )}
 
                               {/* Avatar Circle - Exactly w-9 h-9 with 2px border for all */}
@@ -5881,6 +5960,7 @@ const initializeAdMob = useCallback(async () => {
                                   <PlayerAvatar
                                     player={p}
                                     size="custom"
+                                    showBorder={false}
                                     className="w-full h-full text-[11px]"
                                     theme={settings.theme}
                                   />
@@ -6303,6 +6383,7 @@ const initializeAdMob = useCallback(async () => {
                               <PlayerAvatar
                                 player={candidate}
                                 size="custom"
+                                showBorder={false}
                                 className="w-full h-full text-xl sm:text-2xl"
                                 theme={settings.theme}
                               />
@@ -6365,6 +6446,7 @@ const initializeAdMob = useCallback(async () => {
                         <PlayerAvatar
                           player={draggingPlayer}
                           size="custom"
+                          showBorder={false}
                           theme={settings.theme}
                           className="w-full h-full text-xl"
                         />
@@ -6910,7 +6992,7 @@ const initializeAdMob = useCallback(async () => {
                   onPointerLeave={() => setPreviewCardId(null)}
                   onPointerCancel={() => setPreviewCardId(null)}
                 >
-                  {isBase && !isBusWon && (
+                  {isBase && !isBusWon && !isWrong && (
                     <span className={`absolute -top-10 text-xs uppercase font-black tracking-widest ${
                       settings.theme === UITheme.STARS 
                         ? 'text-[#fef08a] font-mono tracking-[0.25em] drop-shadow-[0_0_10px_rgba(254,240,138,0.75)]' 
@@ -6918,6 +7000,13 @@ const initializeAdMob = useCallback(async () => {
                     }`}>
                       {t("Start")}
                     </span>
+                  )}
+                  {isWrong && !isBusWon && !isBusResetting && (
+                    <div className="absolute -top-12 left-1/2 -translate-x-1/2 z-30 pointer-events-none whitespace-nowrap">
+                      <div className="animate-sips-stamp bg-red-600 text-white font-black text-sm uppercase tracking-wider px-3.5 py-1 rounded-full border-2 border-black shadow-[0_8px_24px_rgba(220,38,38,0.65)] no-calm-override">
+                        {getSipsText(index + 1)}
+                      </div>
+                    </div>
                   )}
                   <PlayingCard
                     card={card}
@@ -6959,23 +7048,18 @@ const initializeAdMob = useCallback(async () => {
           </div>
         </div>
         {/* Controls */}
-        <div key="bus-controls-bar" className="flex-none w-full bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-4 pb-safe pb-6 px-4 z-20 animate-in fade-in duration-500 ease-out">
-          <div className="max-w-md mx-auto w-full">
+        <div key="bus-controls-bar" className="flex-none w-full bg-gradient-to-t from-black/85 via-black/40 to-transparent pt-2 pb-safe pb-6 px-4 z-20 animate-in fade-in duration-500 ease-out">
+          <div className="max-w-md mx-auto w-full min-h-[160px] flex items-center justify-center">
             {feedback ? (
-              <div className="w-full">
-                <div
-                  key={feedback.text}
-                  className={`p-4 rounded-2xl text-center font-black text-lg border-2 shadow-2xl backdrop-blur-md ${
-                    feedback.type === 'success' || feedback.type === 'info'
-                      ? 'bg-emerald-950/90 border-emerald-400 text-emerald-100 shadow-[0_0_35px_rgba(16,185,129,0.3)] animate-feedback-success'
-                      : 'bg-red-950/90 border-red-400 text-white shadow-[0_0_35px_rgba(239,68,68,0.3)] animate-feedback-error'
-                  }`}
-                >
-                  {feedback.text}
-                </div>
+              <div
+                className={`w-full -mt-2 transition-all duration-300 ease-out ${
+                  isBusResetting ? 'opacity-0 translate-y-2 scale-95' : 'opacity-100 translate-y-0 scale-100'
+                }`}
+              >
+                {renderFeedbackBanner()}
               </div>
             ) : (
-              <div className="flex items-center justify-center gap-4">
+              <div className="flex items-center justify-center gap-4 w-full">
                 {isBusDeckExhausted ? (
                   <div className="text-center w-full text-red-200 font-black text-sm uppercase tracking-[0.2em] bg-red-900/30 border border-red-800 rounded-2xl px-4 py-3">
                     {t("Pakje leeg – pak een nieuw deck om verder te gaan")}

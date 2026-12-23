@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 
 export const CalmBackground: React.FC<{ accentColor?: string }> = React.memo(({ accentColor }) => {
-  const { color1, color2 } = useMemo(() => {
+  const { blobColor1, blobColor2 } = useMemo(() => {
     let hue1 = 43; // Default calm hue
     if (accentColor) {
       const shorthandRegex = /^#?([a-f\d])([a-f\d])([a-f\d])$/i;
@@ -27,8 +27,8 @@ export const CalmBackground: React.FC<{ accentColor?: string }> = React.memo(({ 
     }
     const hue2 = (hue1 + 180) % 360;
     return {
-      color1: `radial-gradient(circle at center, hsla(${hue1}, 80%, 55%, 0.5), transparent 70%)`,
-      color2: `radial-gradient(circle at center, hsla(${hue2}, 80%, 55%, 0.4), transparent 70%)`
+      blobColor1: `hsla(${hue1}, 80%, 55%, 0.5)`,
+      blobColor2: `hsla(${hue2}, 80%, 55%, 0.4)`,
     };
   }, [accentColor]);
 
@@ -72,11 +72,18 @@ export const CalmBackground: React.FC<{ accentColor?: string }> = React.memo(({ 
   }, []);
 
   return (
-    <div className="absolute inset-0 overflow-hidden pointer-events-none">
+    <div
+      className="absolute inset-0 overflow-hidden pointer-events-none"
+      style={{
+        '--calm-bg-blob-1': blobColor1,
+        '--calm-bg-blob-2': blobColor2,
+        transition: '--calm-bg-blob-1 0.65s cubic-bezier(0.22, 1, 0.36, 1), --calm-bg-blob-2 0.65s cubic-bezier(0.22, 1, 0.36, 1)',
+      } as React.CSSProperties}
+    >
       <div 
         className="absolute w-[800px] h-[800px] rounded-full blur-[100px] transition-transform duration-[10000ms] ease-in-out opacity-60" 
         style={{ 
-          backgroundImage: color1,
+          backgroundImage: 'radial-gradient(circle at center, var(--calm-bg-blob-1), transparent 70%)',
           left: 0,
           top: 0,
           transform: `translate3d(calc(${pos1.x}vw - 400px), calc(${pos1.y}vh - 400px), 0)`,
@@ -85,7 +92,7 @@ export const CalmBackground: React.FC<{ accentColor?: string }> = React.memo(({ 
       <div 
         className="absolute w-[900px] h-[900px] rounded-full blur-[120px] transition-transform duration-[10000ms] ease-in-out opacity-50" 
         style={{ 
-          backgroundImage: color2,
+          backgroundImage: 'radial-gradient(circle at center, var(--calm-bg-blob-2), transparent 70%)',
           left: 0,
           top: 0,
           transform: `translate3d(calc(${pos2.x}vw - 450px), calc(${pos2.y}vh - 450px), 0)`,

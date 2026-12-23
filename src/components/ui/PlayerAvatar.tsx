@@ -7,13 +7,14 @@ export const PlayerAvatar: React.FC<{
   player?: Player | any; 
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'custom';
   glow?: boolean;
+  showBorder?: boolean;
   className?: string;
   theme?: UITheme;
   style?: React.CSSProperties;
   onPointerDown?: (e: React.PointerEvent) => void;
   onPointerUp?: (e: React.PointerEvent) => void;
   onPointerLeave?: (e: React.PointerEvent) => void;
-}> = React.memo(({ player, size = 'md', glow = false, className = "", theme = UITheme.CLASSIC, style, onPointerDown, onPointerUp, onPointerLeave }) => {
+}> = React.memo(({ player, size = 'md', glow = false, showBorder = true, className = "", theme = UITheme.CLASSIC, style, onPointerDown, onPointerUp, onPointerLeave }) => {
   const sizeClasses = {
     xs: 'w-5 h-5 text-[9px]',
     sm: 'w-8 h-8 text-[10px]',
@@ -23,8 +24,6 @@ export const PlayerAvatar: React.FC<{
     custom: '',
   };
 
-  const ringClasses = size === 'xl' ? 'ring-4' : 'ring-2';
-  
   const isThemeGlow = glow && !player?.isDev;
   const isDev = !!player?.isDev;
 
@@ -61,18 +60,23 @@ export const PlayerAvatar: React.FC<{
         ) : (
           <span className="font-black text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.5)]">{player?.name?.charAt(0).toUpperCase() || '?'}</span>
         )}
-        <div
-          aria-hidden="true"
-          className={`absolute inset-0 rounded-full ${borderClass} pointer-events-none`}
-          style={{ borderColor: glowStyle.borderColor }}
-        />
+        {showBorder && (
+          <div
+            aria-hidden="true"
+            className={`absolute inset-0 rounded-full ${borderClass} pointer-events-none`}
+            style={{ borderColor: glowStyle.borderColor }}
+          />
+        )}
       </div>
       {glow && (
-        <div 
-          className={`absolute -inset-[2px] rounded-full pointer-events-none ${ringClasses} ${isThemeGlow ? 'animate-pulse' : 'ring-red-500/40 animate-pulse'}`}
-          style={(isThemeGlow && !isDev) ? { 
-            boxShadow: '0 0 0 3px var(--theme-accent-glow, rgba(239,68,68,0.4))' 
-          } : undefined}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 rounded-full pointer-events-none animate-pulse"
+          style={{
+            boxShadow: (isThemeGlow && !isDev)
+              ? '0 0 24px var(--theme-accent-glow, rgba(239,68,68,0.4))'
+              : '0 0 18px rgba(239,68,68,0.45)',
+          }}
         />
       )}
     </div>

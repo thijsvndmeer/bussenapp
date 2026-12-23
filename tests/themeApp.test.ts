@@ -73,13 +73,28 @@ describe('App Theme Synchronization', () => {
     expect(appContent).toMatch(/flex flex-col items-end leading-none/);
   });
 
-  it('uses the same correct/wrong feedback message UI, size, and position in the bus round as in card guess rounds', () => {
-    // Bus controls container uses the same card-guess feedback box structure
-    expect(appContent).toMatch(/p-4 rounded-2xl text-center font-black text-lg border-2 shadow-2xl backdrop-blur-md[\s\S]*?bg-emerald-950\/90 border-emerald-400 text-emerald-100 shadow-\[0_0_35px_rgba\(16,185,129,0\.3\)\] animate-feedback-success[\s\S]*?bg-red-950\/90 border-red-400 text-white shadow-\[0_0_35px_rgba\(239,68,68,0\.3\)\] animate-feedback-error/);
-    // Checks that in the bus phase, feedback replaces guess controls in max-w-md mx-auto
+  it('uses the same refined renderFeedbackBanner helper in round phase and bus phase', () => {
+    const bannerMatch = appContent.match(/const renderFeedbackBanner = \(\) => \{[\s\S]*?\n  \};/);
+    expect(bannerMatch).toBeTruthy();
+    const bannerBody = bannerMatch![0];
+    expect(bannerBody).toContain('animate-feedback-success');
+    expect(bannerBody).toContain('animate-feedback-error');
+    expect(bannerBody).toContain('getSipsText(feedback.sips)');
+    expect(bannerBody).toContain('break-words');
+    expect(bannerBody).toContain('left-0 top-0 bottom-0 w-1');
+    expect(bannerBody).not.toContain('CupSoda');
+    expect(bannerBody).toContain('<Check size={22}');
+    expect(bannerBody).toContain('<X size={22}');
+
+    // Both round 1-4 controls and bus controls call the shared helper
+    const usages = appContent.match(/\{renderFeedbackBanner\(\)\}/g) || [];
+    expect(usages.length).toBe(2);
+
+    // Bus controls bar keeps fixed height to avoid vertical layout jump and fades out on reset
     const busSection = appContent.substring(appContent.indexOf('{/* Controls */}'));
-    expect(busSection).toContain('{feedback ? (');
-    expect(busSection).toContain('p-4 rounded-2xl text-center font-black text-lg border-2 shadow-2xl backdrop-blur-md');
+    expect(busSection).toContain('min-h-[160px] flex items-center justify-center');
+    expect(busSection).toContain('{renderFeedbackBanner()}');
+    expect(busSection).toContain("isBusResetting ? 'opacity-0 translate-y-2 scale-95'");
   });
 
   it('removes pulse animation type indicator cursor from THE BUS text in bus theme', () => {
@@ -214,5 +229,19 @@ describe('App Theme Synchronization', () => {
 
     expect(appContent).not.toContain("playSound('busEnter')");
     expect(appContent).not.toContain("playSound('busBrake')");
+  });
+
+  it('pins the sips badge above the wrong card and scales busStep pitch by stepIndex', () => {
+    const appPath = path.resolve(__dirname, '../App.tsx');
+    const appContent = fs.readFileSync(appPath, 'utf-8');
+    const cssPath = path.resolve(__dirname, '../styles/index.css');
+    const cssContent = fs.readFileSync(cssPath, 'utf-8');
+
+    expect(appContent).toContain('animate-sips-stamp');
+    expect(appContent).toContain('{getSipsText(index + 1)}');
+    expect(appContent).toContain("playSound('busStep', { stepIndex: currentBusIndex })");
+    expect(appContent).toContain("playSound('busStep', { stepIndex: physicalBusPosition - 1 })");
+    expect(cssContent).toContain('@keyframes sips-pin-stamp');
+    expect(cssContent).toContain('.animate-sips-stamp');
   });
 });
