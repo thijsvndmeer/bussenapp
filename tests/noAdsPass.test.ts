@@ -76,13 +76,15 @@ describe('No More Ads Pass (€2.99)', () => {
       'utf-8'
     );
 
-    expect(gradle).toContain('com.android.billingclient:billing:7.1.1');
+    expect(gradle).toContain('com.android.billingclient:billing:8.0.0');
     expect(proguard).toContain('com.android.billingclient.**');
     expect(proguard).toContain('com.bussen.app.PlayBillingPlugin');
     expect(mainActivity).toContain('registerPlugin(PlayBillingPlugin.class)');
     expect(pluginJava).toContain('@CapacitorPlugin(name = "PlayBilling")');
     expect(pluginJava).toContain('acknowledgePurchase');
     expect(pluginJava).toContain('enableOneTimeProducts');
+    expect(pluginJava).toContain('enableAutoServiceReconnection');
+    expect(pluginJava).toContain('getProductDetailsList');
   });
 
   it('bypasses all ads when owned and promotes NoAdsPromoModal across key touchpoints', () => {

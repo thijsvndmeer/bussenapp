@@ -13,6 +13,7 @@ import com.android.billingclient.api.ProductDetails;
 import com.android.billingclient.api.Purchase;
 import com.android.billingclient.api.PurchasesUpdatedListener;
 import com.android.billingclient.api.QueryProductDetailsParams;
+import com.android.billingclient.api.QueryProductDetailsResult;
 import com.android.billingclient.api.QueryPurchasesParams;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -43,6 +44,7 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
             .build();
         billingClient = BillingClient.newBuilder(getContext())
             .setListener(this)
+            .enableAutoServiceReconnection()
             .enablePendingPurchases(pendingParams)
             .build();
     }
@@ -86,9 +88,12 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
         ensureConnected(
             () -> billingClient.queryProductDetailsAsync(
                 buildProductParams(productId),
-                (billingResult, productDetailsList) -> {
+                (billingResult, queryProductDetailsResult) -> {
                     JSObject ret = new JSObject();
                     ret.put("productId", productId);
+                    List<ProductDetails> productDetailsList = queryProductDetailsResult != null
+                        ? queryProductDetailsResult.getProductDetailsList()
+                        : null;
                     if (
                         billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK
                             && productDetailsList != null
@@ -96,6 +101,12 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
                     ) {
                         ProductDetails details = productDetailsList.get(0);
                         ProductDetails.OneTimePurchaseOfferDetails offer = details.getOneTimePurchaseOfferDetails();
+                        if (offer == null) {
+                            List<ProductDetails.OneTimePurchaseOfferDetails> offerList = details.getOneTimePurchaseOfferDetailsList();
+                            if (offerList != null && !offerList.isEmpty()) {
+                                offer = offerList.get(0);
+                            }
+                        }
                         ret.put("available", true);
                         ret.put("title", details.getName());
                         ret.put("description", details.getDescription());
@@ -205,7 +216,10 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
         ensureConnected(
             () -> billingClient.queryProductDetailsAsync(
                 buildProductParams(productId),
-                (billingResult, productDetailsList) -> {
+                (billingResult, queryProductDetailsResult) -> {
+                    List<ProductDetails> productDetailsList = queryProductDetailsResult != null
+                        ? queryProductDetailsResult.getProductDetailsList()
+                        : null;
                     if (
                         billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK
                             || productDetailsList == null
@@ -220,12 +234,15 @@ public class PlayBillingPlugin extends Plugin implements PurchasesUpdatedListene
                     }
 
                     ProductDetails productDetails = productDetailsList.get(0);
-                    BillingFlowParams.ProductDetailsParams detailsParams =
+                    BillingFlowParams.ProductDetailsParams.Builder detailsParamsBuilder =
                         BillingFlowParams.ProductDetailsParams.newBuilder()
-                            .setProductDetails(productDetails)
-                            .build();
+                            .setProductDetails(productDetails);
+                    ProductDetails.OneTimePurchaseOfferDetails offer = productDetails.getOneTimePurchaseOfferDetails();
+                    if (offer != null && offer.getOfferToken() != null && !offer.getOfferToken().isEmpty()) {
+                        detailsParamsBuilder.setOfferToken(offer.getOfferToken());
+                    }
                     BillingFlowParams flowParams = BillingFlowParams.newBuilder()
-                        .setProductDetailsParamsList(Collections.singletonList(detailsParams))
+                        .setProductDetailsParamsList(Collections.singletonList(detailsParamsBuilder.build()))
                         .build();
 
                     pendingPurchaseCall = call;
