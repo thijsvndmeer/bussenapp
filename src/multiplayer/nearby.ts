@@ -1,15 +1,19 @@
 import { encodeGeohash, getGeohashNeighbors, hashBucketId } from './geohash';
-import { discoverPublicIp } from './stunIp';
+import { discoverNetworkKeys } from './stunIp';
 import { RoomHandle, TransportFactory } from './transport';
 import {
   BEACON_BROADCAST_INTERVAL_MS,
   BEACON_STALE_MS,
   LobbyBeacon,
+  NearbyPresence,
   NearbyStatus,
 } from './types';
 
+export type PresenceIdentity = { clientId: string; name: string };
+
 export interface NearbyDiscoveryOptions {
   discoverIpFn?: () => Promise<string | null>;
+  discoverKeysFn?: () => Promise<string[]>;
   getPositionFn?: () => Promise<{ lat: number; lng: number } | null>;
   broadcastIntervalMs?: number;
   beaconStaleMs?: number;
@@ -56,7 +60,7 @@ const defaultGetPosition = (): Promise<{ lat: number; lng: number } | null> => {
 
 export class NearbyDiscoveryManager {
   private transport: TransportFactory;
-  private discoverIpFn: () => Promise<string | null>;
+  private discoverKeysFn: () => Promise<string[]>;
   private getPositionFn: () => Promise<{ lat: number; lng: number } | null>;
   private broadcastIntervalMs: number;
   private beaconStaleMs: number;
@@ -69,6 +73,9 @@ export class NearbyDiscoveryManager {
   private onBeaconsUpdate: ((beacons: LobbyBeacon[]) => void) | null = null;
   private onStatusUpdate: ((status: NearbyStatus) => void) | null = null;
   private getBeaconFn: (() => LobbyBeacon | null) | null = null;
+  private presences = new Map<string, NearbyPresence>();
+  private getPresenceFn: (() => PresenceIdentity | null) | null = null;
+  private onPresenceUpdate: ((presences: NearbyPresence[]) => void) | null = null;
 
   private status: NearbyStatus = {
     wifiIpHash: null,
@@ -78,12 +85,22 @@ export class NearbyDiscoveryManager {
     isAdvertising: false,
   };
 
-  private mode: 'idle' | 'scan' | 'advertise' = 'idle';
+  private mode: 'idle' | 'scan' | 'advertise' | 'mesh' | 'presence' = 'idle';
   private generation = 0;
 
   constructor(transport: TransportFactory, options: NearbyDiscoveryOptions = {}) {
     this.transport = transport;
-    this.discoverIpFn = options.discoverIpFn ?? (() => discoverPublicIp(2500));
+    if (options.discoverKeysFn) {
+      this.discoverKeysFn = options.discoverKeysFn;
+    } else if (options.discoverIpFn) {
+      const ipFn = options.discoverIpFn;
+      this.discoverKeysFn = async () => {
+        const ip = await ipFn();
+        return ip ? [ip] : [];
+      };
+    } else {
+      this.discoverKeysFn = () => discoverNetworkKeys(2500);
+    }
     this.getPositionFn = options.getPositionFn ?? defaultGetPosition;
     this.broadcastIntervalMs = options.broadcastIntervalMs ?? BEACON_BROADCAST_INTERVAL_MS;
     this.beaconStaleMs = options.beaconStaleMs ?? BEACON_STALE_MS;
@@ -91,6 +108,70 @@ export class NearbyDiscoveryManager {
 
   public getStatus(): NearbyStatus {
     return { ...this.status };
+  }
+
+  public getMode() {
+    return this.mode;
+  }
+
+  private emitPresences() {
+    if (!this.onPresenceUpdate) return;
+    const now = Date.now();
+    const myId = this.getPresenceFn?.()?.clientId;
+    const list: NearbyPresence[] = [];
+    for (const [id, p] of this.presences.entries()) {
+      if (now - p.updatedAt > this.beaconStaleMs) {
+        this.presences.delete(id);
+        continue;
+      }
+      if (myId && id === myId) continue;
+      list.push(p);
+    }
+    list.sort((a, b) => a.clientId.localeCompare(b.clientId));
+    this.onPresenceUpdate(list);
+  }
+
+  private sendPresence(room: RoomHandle, targetPeerId?: string) {
+    const me = this.getPresenceFn?.();
+    if (!me) return;
+    void room.send('presence', { clientId: me.clientId, name: me.name, t: Date.now() }, targetPeerId);
+  }
+
+  /**
+   * Background "sniffing" while idle on the setup screen: announces this phone and
+   * listens for other idle phones (presence) and already-open lobbies (beacons) so the
+   * UI can suggest connecting without the user opening the Multiplayer menu.
+   */
+  public async startPresence(
+    getPresence: () => PresenceIdentity | null,
+    onPresenceUpdate: (presences: NearbyPresence[]) => void,
+    onBeaconsUpdate: (beacons: LobbyBeacon[]) => void
+  ) {
+    await this.stop();
+    const myGen = ++this.generation;
+    this.mode = 'presence';
+    this.getPresenceFn = getPresence;
+    this.onPresenceUpdate = onPresenceUpdate;
+    this.onBeaconsUpdate = onBeaconsUpdate;
+    this.beacons.clear();
+    this.presences.clear();
+    this.emitStatus({ isScanning: true, isAdvertising: false });
+
+    this.pruneTimer = setInterval(() => {
+      this.emitBeacons();
+      this.emitPresences();
+    }, 2500);
+
+    await this.joinWifiBuckets(myGen);
+    if (this.generation !== myGen) return;
+    if (this.status.geoStatus === 'granted') {
+      await this.joinGeoBuckets(myGen, false);
+    }
+    if (this.generation !== myGen) return;
+
+    this.broadcastTimer = setInterval(() => {
+      this.activeRooms.forEach((room) => this.sendPresence(room));
+    }, this.broadcastIntervalMs * 2);
   }
 
   public setStatusListener(listener: ((status: NearbyStatus) => void) | null) {
@@ -105,15 +186,23 @@ export class NearbyDiscoveryManager {
   private emitBeacons() {
     if (!this.onBeaconsUpdate) return;
     const now = Date.now();
+    const myHostId = this.getBeaconFn?.()?.hostClientId;
     const list: LobbyBeacon[] = [];
     for (const [code, beacon] of this.beacons.entries()) {
       if (now - beacon.updatedAt > this.beaconStaleMs) {
         this.beacons.delete(code);
         continue;
       }
+      if (myHostId && beacon.hostClientId === myHostId) {
+        continue;
+      }
       list.push(beacon);
     }
-    list.sort((a, b) => b.updatedAt - a.updatedAt);
+    list.sort((a, b) => {
+      if (b.playerCount !== a.playerCount) return b.playerCount - a.playerCount;
+      if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+      return b.updatedAt - a.updatedAt;
+    });
     this.onBeaconsUpdate(list);
   }
 
@@ -128,10 +217,13 @@ export class NearbyDiscoveryManager {
       }
       this.activeRooms.set(bucketId, room);
 
-      if (this.mode === 'scan') {
+      if (this.mode === 'scan' || this.mode === 'mesh' || this.mode === 'presence') {
         const unsub = room.onMessage('beacon', (payload) => {
           const data = payload as Partial<LobbyBeacon> | null;
           if (!data || !data.roomCode || !data.hostClientId) return;
+          const myBeacon = this.getBeaconFn?.();
+          if (myBeacon && data.hostClientId === myBeacon.hostClientId) return;
+          const now = Date.now();
           const beacon: LobbyBeacon = {
             roomCode: data.roomCode,
             roomSecret: data.roomSecret,
@@ -141,18 +233,46 @@ export class NearbyDiscoveryManager {
             maxPlayers: typeof data.maxPlayers === 'number' ? data.maxPlayers : 12,
             locked: Boolean(data.locked),
             started: Boolean(data.started),
-            updatedAt: Date.now(),
+            createdAt: typeof data.createdAt === 'number' ? data.createdAt : now,
+            updatedAt: now,
             source,
           };
           this.beacons.set(beacon.roomCode, beacon);
           this.emitBeacons();
         });
+        this.unsubscribers.push(unsub);
+      }
+
+      if (this.mode === 'scan' || this.mode === 'mesh' || this.mode === 'presence') {
         const unsubJoin = room.onPeerJoin((peerId) => {
           void room.send('bping', { t: Date.now() }, peerId);
         });
-        this.unsubscribers.push(unsub, unsubJoin);
+        this.unsubscribers.push(unsubJoin);
         void room.send('bping', { t: Date.now() });
-      } else if (this.mode === 'advertise') {
+      }
+
+      if (this.mode === 'presence') {
+        const unsubPresence = room.onMessage('presence', (payload, peerId) => {
+          const data = payload as { clientId?: string; name?: string } | null;
+          if (!data || typeof data.clientId !== 'string') return;
+          const myId = this.getPresenceFn?.()?.clientId;
+          if (myId && data.clientId === myId) return;
+          const isNew = !this.presences.has(data.clientId);
+          this.presences.set(data.clientId, {
+            clientId: data.clientId,
+            name: (data.name || '').slice(0, 12),
+            updatedAt: Date.now(),
+            source,
+          });
+          if (isNew) this.sendPresence(room, peerId);
+          this.emitPresences();
+        });
+        const unsubPresenceJoin = room.onPeerJoin((peerId) => this.sendPresence(room, peerId));
+        this.unsubscribers.push(unsubPresence, unsubPresenceJoin);
+        this.sendPresence(room);
+      }
+
+      if (this.mode === 'advertise' || this.mode === 'mesh') {
         const unsubJoin = room.onPeerJoin((peerId) => {
           const beacon = this.getBeaconFn?.();
           if (beacon) {
@@ -176,6 +296,16 @@ export class NearbyDiscoveryManager {
     }
   }
 
+  private async joinWifiBuckets(expectedGen: number) {
+    const rawKeys = await this.discoverKeysFn();
+    if (this.generation !== expectedGen || rawKeys.length === 0) return;
+    const uniqueKeys = Array.from(new Set(rawKeys.filter(Boolean)));
+    const bucketIds = await Promise.all(uniqueKeys.map((key) => hashBucketId('net', key)));
+    if (this.generation !== expectedGen || bucketIds.length === 0) return;
+    this.emitStatus({ wifiIpHash: bucketIds[0] });
+    await Promise.all(bucketIds.map((id) => this.joinBucket(id, 'wifi', expectedGen)));
+  }
+
   public async startAdvertising(getBeacon: () => LobbyBeacon | null) {
     await this.stop();
     const myGen = ++this.generation;
@@ -183,14 +313,8 @@ export class NearbyDiscoveryManager {
     this.getBeaconFn = getBeacon;
     this.emitStatus({ isAdvertising: true, isScanning: false });
 
-    const ip = await this.discoverIpFn();
+    await this.joinWifiBuckets(myGen);
     if (this.generation !== myGen) return;
-    if (ip) {
-      const bucketId = await hashBucketId('net', ip);
-      if (this.generation !== myGen) return;
-      this.emitStatus({ wifiIpHash: bucketId });
-      await this.joinBucket(bucketId, 'wifi', myGen);
-    }
 
     if (this.status.geoStatus === 'granted') {
       await this.joinGeoBuckets(myGen, false);
@@ -200,8 +324,78 @@ export class NearbyDiscoveryManager {
     this.broadcastTimer = setInterval(() => this.broadcastNow(), this.broadcastIntervalMs);
   }
 
+  /**
+   * Simultaneously advertises this host's lobby AND scans for other open nearby
+   * lobbies so two phones that auto-create a room at the same instant merge automatically.
+   */
+  public async startMesh(
+    getBeacon: () => LobbyBeacon | null,
+    onBeaconsUpdate: (beacons: LobbyBeacon[]) => void
+  ) {
+    await this.stop();
+    const myGen = ++this.generation;
+    this.mode = 'mesh';
+    this.getBeaconFn = getBeacon;
+    this.onBeaconsUpdate = onBeaconsUpdate;
+    this.beacons.clear();
+    this.emitStatus({ isAdvertising: true, isScanning: true });
+
+    this.pruneTimer = setInterval(() => this.emitBeacons(), 2500);
+
+    await this.joinWifiBuckets(myGen);
+    if (this.generation !== myGen) return;
+
+    if (this.status.geoStatus === 'granted') {
+      await this.joinGeoBuckets(myGen, true);
+    }
+
+    this.broadcastNow();
+    this.broadcastTimer = setInterval(() => this.broadcastNow(), this.broadcastIntervalMs);
+  }
+
+  /**
+   * Upgrades an active scan into mesh mode without tearing down or re-subscribing
+   * existing discovery buckets, avoiding any unsubscribe/subscribe race gap.
+   */
+  public async promoteToMesh(
+    getBeacon: () => LobbyBeacon | null,
+    onBeaconsUpdate: (beacons: LobbyBeacon[]) => void
+  ) {
+    if (this.mode === 'scan' && this.activeRooms.size > 0) {
+      this.mode = 'mesh';
+      this.getBeaconFn = getBeacon;
+      this.onBeaconsUpdate = onBeaconsUpdate;
+      this.emitStatus({ isAdvertising: true, isScanning: true });
+
+      this.activeRooms.forEach((room, bucketId) => {
+        const source: 'wifi' | 'geo' = bucketId.includes('-geo-') ? 'geo' : 'wifi';
+        const unsubJoin = room.onPeerJoin((peerId) => {
+          const beacon = this.getBeaconFn?.();
+          if (beacon) {
+            void room.send('beacon', { ...beacon, source, updatedAt: Date.now() }, peerId);
+          }
+        });
+        const unsubPing = room.onMessage('bping', (_payload, peerId) => {
+          const beacon = this.getBeaconFn?.();
+          if (beacon) {
+            void room.send('beacon', { ...beacon, source, updatedAt: Date.now() }, peerId);
+          }
+        });
+        this.unsubscribers.push(unsubJoin, unsubPing);
+      });
+
+      this.broadcastNow();
+      this.emitBeacons();
+      if (this.broadcastTimer) clearInterval(this.broadcastTimer);
+      this.broadcastTimer = setInterval(() => this.broadcastNow(), this.broadcastIntervalMs);
+      return;
+    }
+
+    await this.startMesh(getBeacon, onBeaconsUpdate);
+  }
+
   public broadcastNow() {
-    if (this.mode !== 'advertise') return;
+    if (this.mode !== 'advertise' && this.mode !== 'mesh') return;
     const beacon = this.getBeaconFn?.();
     if (!beacon) return;
     this.activeRooms.forEach((room, bucketId) => {
@@ -220,14 +414,8 @@ export class NearbyDiscoveryManager {
 
     this.pruneTimer = setInterval(() => this.emitBeacons(), 2500);
 
-    const ip = await this.discoverIpFn();
+    await this.joinWifiBuckets(myGen);
     if (this.generation !== myGen) return;
-    if (ip) {
-      const bucketId = await hashBucketId('net', ip);
-      if (this.generation !== myGen) return;
-      this.emitStatus({ wifiIpHash: bucketId });
-      await this.joinBucket(bucketId, 'wifi', myGen);
-    }
 
     if (this.status.geoStatus === 'granted') {
       await this.joinGeoBuckets(myGen, true);
@@ -253,7 +441,7 @@ export class NearbyDiscoveryManager {
     this.emitStatus({ geoStatus: 'granted' });
     if (this.mode === 'advertise') {
       await this.joinGeoBuckets(myGen, false);
-    } else if (this.mode === 'scan') {
+    } else if (this.mode === 'scan' || this.mode === 'mesh') {
       await this.joinGeoBuckets(myGen, true);
     }
     return true;
@@ -293,8 +481,11 @@ export class NearbyDiscoveryManager {
     const roomsToLeave = Array.from(this.activeRooms.values());
     this.activeRooms.clear();
     this.beacons.clear();
+    this.presences.clear();
     this.getBeaconFn = null;
     this.onBeaconsUpdate = null;
+    this.getPresenceFn = null;
+    this.onPresenceUpdate = null;
     await Promise.all(roomsToLeave.map((r) => r.leave()));
     this.emitStatus({ isScanning: false, isAdvertising: false });
   }

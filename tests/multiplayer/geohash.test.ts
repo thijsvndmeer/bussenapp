@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { encodeGeohash, getGeohashNeighbors, hashBucketId } from '../../src/multiplayer/geohash';
-import { extractSrflxIpFromCandidate } from '../../src/multiplayer/stunIp';
+import { encodeGeohash, getGeohashNeighbors, hashBucketId, sha256Hex } from '../../src/multiplayer/geohash';
+import { extractSrflxIpFromCandidate, normalizeNetworkKey } from '../../src/multiplayer/stunIp';
 
 describe('geohash & nearby discovery helpers', () => {
   it('encodes Amsterdam coordinates deterministically at precision 7', () => {
@@ -18,22 +18,37 @@ describe('geohash & nearby discovery helpers', () => {
     expect(new Set(neighbors).size).toBe(9);
   });
 
-  it('hashes bucket IDs deterministically without leaking raw IP/coords', async () => {
-    const a = await hashBucketId('net', '203.0.113.42');
-    const b = await hashBucketId('net', '203.0.113.42');
-    const c = await hashBucketId('net', '203.0.113.99');
-    expect(a).toBe(b);
-    expect(a).not.toBe(c);
-    expect(a.startsWith('bussen-v1-net-')).toBe(true);
-    expect(a).not.toContain('203.0.113');
+  it('hashes bucket IDs deterministically using pure-JS SHA-256 without crypto.subtle', async () => {
+    const origCrypto = globalThis.crypto;
+    try {
+      Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true });
+      const aNoSubtle = await hashBucketId('net', '203.0.113.42');
+      Object.defineProperty(globalThis, 'crypto', { value: origCrypto, configurable: true, writable: true });
+      const aWithCrypto = await hashBucketId('net', '203.0.113.42');
+      const c = await hashBucketId('net', '203.0.113.99');
+
+      // Standard NIST SHA-256 test vector check
+      expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+      expect(aNoSubtle).toBe(aWithCrypto);
+      expect(aNoSubtle).not.toBe(c);
+      expect(aNoSubtle.startsWith('bussen-v1-net-')).toBe(true);
+      expect(aNoSubtle).not.toContain('203.0.113');
+    } finally {
+      Object.defineProperty(globalThis, 'crypto', { value: origCrypto, configurable: true, writable: true });
+    }
   });
 
-  it('extracts public srflx IPv4 and ignores host/mDNS candidates', () => {
+  it('extracts IPv4, normalizes IPv6 to shared /64 prefix, and ignores host/mDNS/link-local', () => {
     expect(
       extractSrflxIpFromCandidate(
         'candidate:842163049 1 udp 1677729535 198.51.100.24 54321 typ srflx raddr 192.168.1.12 rport 54321 generation 0'
       )
     ).toBe('198.51.100.24');
+
+    expect(normalizeNetworkKey('2001:db8:abcd:0012:1111:2222:3333:4444')).toBe('2001:0db8:abcd:0012::/64');
+    expect(normalizeNetworkKey('2001:db8:abcd:12::9999')).toBe('2001:0db8:abcd:0012::/64');
+    expect(normalizeNetworkKey('fe80::1')).toBeNull();
+    expect(normalizeNetworkKey('127.0.0.1')).toBeNull();
 
     expect(
       extractSrflxIpFromCandidate(

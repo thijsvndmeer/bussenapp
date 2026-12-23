@@ -4,8 +4,8 @@ export const MAX_MULTIPLAYER_PLAYERS = 12;
 export const MULTIPLAYER_APP_ID = 'com.bussen.app.mp.v1';
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const HOST_HEARTBEAT_INTERVAL_MS = 2500;
-export const HOST_TIMEOUT_MS = 8000;
-export const PEER_OFFLINE_TIMEOUT_MS = 10000;
+export const HOST_TIMEOUT_MS = 12000;
+export const PEER_OFFLINE_TIMEOUT_MS = 25000;
 export const BEACON_BROADCAST_INTERVAL_MS = 2000;
 export const BEACON_STALE_MS = 10000;
 export const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
@@ -43,6 +43,15 @@ export interface LobbyBeacon {
   maxPlayers: number;
   locked: boolean;
   started: boolean;
+  createdAt: number;
+  updatedAt: number;
+  source: 'wifi' | 'geo';
+}
+
+/** Idle phone running Bussen on the same Wi-Fi/geo bucket (not hosting/joined yet). */
+export interface NearbyPresence {
+  clientId: string;
+  name: string;
   updatedAt: number;
   source: 'wifi' | 'geo';
 }

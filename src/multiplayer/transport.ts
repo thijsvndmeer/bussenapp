@@ -1,4 +1,4 @@
-import { MULTIPLAYER_APP_ID } from './types';
+import { LightweightMqttClient } from './mqttWire';
 
 export interface RoomHandle {
   roomId: string;
@@ -13,120 +13,363 @@ export interface RoomHandle {
 export interface TransportFactory {
   joinRoom: (roomId: string, options?: { password?: string }) => Promise<RoomHandle>;
   getProviderName: () => string;
+  getConnectedCount?: () => number;
+  onConnectionChange?: (listener: (count: number) => void) => () => void;
 }
 
-const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
+const DEFAULT_MQTT_BROKERS = [
+  'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt',
+  'wss://mqtt-dashboard.com:8884/mqtt',
 ];
 
-type TrysteroAction = {
-  send: (data: unknown, options?: { target?: string | string[] | null }) => Promise<void>;
-  onMessage: (handler: (data: unknown, context: { peerId: string }) => unknown) => () => void;
-};
+const TOPIC_PREFIX = 'bussen/v1';
+const PRESENCE_INTERVAL_MS = 8000;
+const PRESENCE_STALE_MS = 22000;
+const DEDUP_RING_SIZE = 600;
 
-type TrysteroRoom = {
-  ready?: Promise<void>;
-  makeAction: (namespace: string) => TrysteroAction;
-  onPeerJoin: (handler: (context: { peerId: string }) => unknown) => () => void;
-  onPeerLeave: (handler: (context: { peerId: string }) => unknown) => () => void;
-  getPeers: () => Record<string, unknown>;
-  leave: () => Promise<void>;
-};
+interface MqttEnvelope {
+  mid: string;
+  from: string;
+  to?: string;
+  p: unknown;
+}
 
-const wrapTrysteroRoom = (roomId: string, room: TrysteroRoom): RoomHandle => {
-  const actions = new Map<string, TrysteroAction>();
+interface ActiveRoomEntry {
+  roomId: string;
+  topicBase: string;
+  wildcard: string;
+  dispatch: (channel: string, env: MqttEnvelope) => void;
+  announcePresence: () => void;
+}
 
-  const getAction = (channel: string): TrysteroAction => {
-    const safeName = channel.slice(0, 12);
-    let action = actions.get(safeName);
-    if (!action) {
-      action = room.makeAction(safeName);
-      actions.set(safeName, action);
-    }
-    return action;
-  };
+type MqttClientLike = LightweightMqttClient;
 
-  return {
-    roomId,
-    send: async (channel, payload, targetPeerId) => {
-      try {
-        const action = getAction(channel);
-        await action.send(payload, targetPeerId ? { target: targetPeerId } : undefined);
-      } catch {
-        // Ignore transient peer send errors (handled by heartbeat / reconnect)
-      }
-    },
-    onMessage: (channel, handler) => {
-      const action = getAction(channel);
-      return action.onMessage((data, ctx) => {
-        handler(data, ctx.peerId);
-      });
-    },
-    onPeerJoin: (handler) => room.onPeerJoin((ctx) => handler(ctx.peerId)),
-    onPeerLeave: (handler) => room.onPeerLeave((ctx) => handler(ctx.peerId)),
-    getPeerIds: () => {
-      try {
-        return Object.keys(room.getPeers() || {});
-      } catch {
-        return [];
-      }
-    },
-    leave: async () => {
-      try {
-        await room.leave();
-      } catch {
-        // ignore leave error
-      }
-    },
-  };
-};
+const randomPeerToken = (): string =>
+  `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 
 /**
- * Serverless WebRTC transport backed by `trystero` (Nostr relays by default,
- * automatic fallback to MQTT brokers if Nostr fails to initialize).
- * Dynamically imported so single-player cold start pays zero bundle cost.
+ * Zero-backend cross-platform MQTT-over-WSS transport.
+ * Works identically on desktop Chrome, mobile HTTP LAN (`http://192.168.x.x:3000`),
+ * HTTPS PWAs, Android Capacitor, and iOS Safari — no `crypto.subtle` or WebRTC ICE required.
+ * Connects redundantly to HiveMQ + EMQX public WSS brokers with client-side message dedup.
  */
-export const createTrysteroTransport = (appId: string = MULTIPLAYER_APP_ID): TransportFactory => {
-  let providerName = 'nostr';
+export const createMqttTransport = (brokers: string[] = DEFAULT_MQTT_BROKERS): TransportFactory => {
+  const selfPeerId = randomPeerToken();
+  const clients: MqttClientLike[] = [];
+  const rooms = new Map<string, ActiveRoomEntry>();
+  const connectionListeners = new Set<(count: number) => void>();
+  let initPromise: Promise<void> | null = null;
+
+  const getConnectedCount = () => clients.filter((c) => c.connected).length;
+
+  const notifyConnectionChange = () => {
+    const count = getConnectedCount();
+    connectionListeners.forEach((fn) => fn(count));
+  };
+
+  const ensureBrokerPool = async (): Promise<void> => {
+    if (clients.length > 0) {
+      if (clients.some((c) => c.connected)) return;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 4000);
+        const check = setInterval(() => {
+          if (clients.some((c) => c.connected)) {
+            clearTimeout(timer);
+            clearInterval(check);
+            resolve();
+          }
+        }, 100);
+      });
+      return;
+    }
+
+    if (initPromise) return initPromise;
+
+    initPromise = (async () => {
+      await new Promise<void>((resolveFirst) => {
+        let resolved = false;
+        const done = () => {
+          if (!resolved) {
+            resolved = true;
+            clearTimeout(timeout);
+            resolveFirst();
+          }
+        };
+        const timeout = setTimeout(done, 5000);
+
+        for (const url of brokers) {
+          try {
+            const client = new LightweightMqttClient(url, {
+              reconnectPeriod: 2000,
+              connectTimeout: 4000,
+            });
+
+            client.on('connect', () => {
+              notifyConnectionChange();
+              rooms.forEach((entry) => {
+                client.subscribe(entry.wildcard, (err) => {
+                  if (!err) entry.announcePresence();
+                });
+              });
+              done();
+            });
+
+            client.on('close', () => {
+              notifyConnectionChange();
+            });
+
+            client.on('error', () => {
+              // Silent per-broker error; backup broker keeps room online
+            });
+
+            client.on('message', (topic: string, buffer: Uint8Array | string) => {
+              if (!topic.startsWith(`${TOPIC_PREFIX}/`)) return;
+              const lastSlash = topic.lastIndexOf('/');
+              if (lastSlash === -1) return;
+              const topicBase = topic.slice(0, lastSlash);
+              const channel = topic.slice(lastSlash + 1);
+              const roomId = topicBase.slice(TOPIC_PREFIX.length + 1);
+              const entry = rooms.get(roomId);
+              if (!entry) return;
+
+              try {
+                const text = typeof buffer === 'string' ? buffer : buffer.toString();
+                const env = JSON.parse(text) as MqttEnvelope;
+                if (!env || typeof env.mid !== 'string' || typeof env.from !== 'string') return;
+                entry.dispatch(channel, env);
+              } catch {
+                // ignore malformed frames
+              }
+            });
+
+            clients.push(client);
+          } catch {
+            // Skip invalid broker URL
+          }
+        }
+      });
+    })();
+
+    try {
+      await initPromise;
+    } finally {
+      initPromise = null;
+    }
+  };
+
+  const publishRaw = (topic: string, env: MqttEnvelope) => {
+    const encoded = JSON.stringify(env);
+    for (const client of clients) {
+      if (client.connected) {
+        try {
+          client.publish(topic, encoded);
+        } catch {
+          // ignore transient send error
+        }
+      }
+    }
+  };
+
+  const makeMid = () => `${selfPeerId}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
   return {
-    getProviderName: () => providerName,
-    joinRoom: async (roomId: string, options?: { password?: string }) => {
-      const config: Record<string, unknown> = {
-        appId,
-        rtcConfig: { iceServers: DEFAULT_ICE_SERVERS },
+    getProviderName: () => (getConnectedCount() > 0 ? 'mqtt' : 'mqtt-connecting'),
+    getConnectedCount,
+    onConnectionChange: (listener) => {
+      connectionListeners.add(listener);
+      return () => {
+        connectionListeners.delete(listener);
       };
-      if (options?.password) {
-        config.password = options.password;
-      }
+    },
+    joinRoom: async (roomId: string) => {
+      await ensureBrokerPool();
 
-      try {
-        const nostrMod = await import('trystero');
-        const room = nostrMod.joinRoom(config as any, roomId) as unknown as TrysteroRoom;
-        providerName = 'nostr';
-        if (room.ready) {
-          await Promise.race([
-            room.ready.catch(() => undefined),
-            new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-          ]);
+      const topicBase = `${TOPIC_PREFIX}/${roomId}`;
+      const wildcard = `${topicBase}/+`;
+      const messageHandlers = new Map<string, Set<(payload: unknown, peerId: string) => void>>();
+      const joinHandlers = new Set<(peerId: string) => void>();
+      const leaveHandlers = new Set<(peerId: string) => void>();
+      const knownPeers = new Map<string, number>();
+      const seenMids = new Set<string>();
+      const midQueue: string[] = [];
+      let active = true;
+
+      const recordMid = (mid: string): boolean => {
+        if (seenMids.has(mid)) return false;
+        seenMids.add(mid);
+        midQueue.push(mid);
+        if (midQueue.length > DEDUP_RING_SIZE) {
+          const old = midQueue.shift();
+          if (old) seenMids.delete(old);
         }
-        return wrapTrysteroRoom(roomId, room);
-      } catch {
-        const mqttMod = await import('@trystero-p2p/mqtt');
-        const room = mqttMod.joinRoom(config as any, roomId) as unknown as TrysteroRoom;
-        providerName = 'mqtt';
-        if (room.ready) {
-          await Promise.race([
-            room.ready.catch(() => undefined),
-            new Promise<void>((resolve) => setTimeout(resolve, 2500)),
-          ]);
+        return true;
+      };
+
+      const markPeerSeen = (peerId: string) => {
+        const isNew = !knownPeers.has(peerId);
+        knownPeers.set(peerId, Date.now());
+        if (isNew) {
+          joinHandlers.forEach((fn) => fn(peerId));
+          // Reply with our own presence so newcomer discovers us immediately
+          announcePresence(peerId);
         }
-        return wrapTrysteroRoom(roomId, room);
-      }
+      };
+
+      const removePeer = (peerId: string) => {
+        if (!knownPeers.delete(peerId)) return;
+        leaveHandlers.forEach((fn) => fn(peerId));
+      };
+
+      const announcePresence = (targetPeerId?: string) => {
+        if (!active) return;
+        publishRaw(`${topicBase}/pjoin`, {
+          mid: makeMid(),
+          from: selfPeerId,
+          to: targetPeerId,
+          p: { t: Date.now() },
+        });
+      };
+
+      const dispatch = (channel: string, env: MqttEnvelope) => {
+        if (!active) return;
+        if (env.from === selfPeerId) return;
+        if (env.to && env.to !== selfPeerId) return;
+        if (!recordMid(env.mid)) return;
+
+        if (channel === 'pleave') {
+          removePeer(env.from);
+          return;
+        }
+
+        markPeerSeen(env.from);
+        if (channel === 'pjoin') return;
+
+        const handlers = messageHandlers.get(channel);
+        if (handlers) {
+          handlers.forEach((fn) => fn(env.p, env.from));
+        }
+      };
+
+      const entry: ActiveRoomEntry = {
+        roomId,
+        topicBase,
+        wildcard,
+        dispatch,
+        announcePresence: () => announcePresence(),
+      };
+      rooms.set(roomId, entry);
+
+      // Subscribe on every currently connected broker (reconnects are handled in 'connect')
+      await Promise.all(
+        clients.map(
+          (client) =>
+            new Promise<void>((resolve) => {
+              if (!client.connected) {
+                resolve();
+                return;
+              }
+              let done = false;
+              const finish = () => {
+                if (!done) {
+                  done = true;
+                  resolve();
+                }
+              };
+              const timer = setTimeout(finish, 1500);
+              client.subscribe(wildcard, () => {
+                clearTimeout(timer);
+                finish();
+              });
+            })
+        )
+      );
+
+      setTimeout(() => announcePresence(), 25);
+
+      const presenceTimer = setInterval(() => {
+        if (!active) return;
+        announcePresence();
+        const now = Date.now();
+        knownPeers.forEach((lastSeen, peerId) => {
+          if (now - lastSeen > PRESENCE_STALE_MS) {
+            removePeer(peerId);
+          }
+        });
+      }, PRESENCE_INTERVAL_MS);
+
+      return {
+        roomId,
+        send: async (channel, payload, targetPeerId) => {
+          if (!active) return;
+          publishRaw(`${topicBase}/${channel}`, {
+            mid: makeMid(),
+            from: selfPeerId,
+            to: targetPeerId,
+            p: payload,
+          });
+        },
+        onMessage: (channel, handler) => {
+          let set = messageHandlers.get(channel);
+          if (!set) {
+            set = new Set();
+            messageHandlers.set(channel, set);
+          }
+          set.add(handler);
+          return () => {
+            set?.delete(handler);
+          };
+        },
+        onPeerJoin: (handler) => {
+          joinHandlers.add(handler);
+          if (knownPeers.size > 0) {
+            const existing = Array.from(knownPeers.keys());
+            queueMicrotask(() => {
+              if (!active || !joinHandlers.has(handler)) return;
+              existing.forEach((pid) => handler(pid));
+            });
+          }
+          return () => {
+            joinHandlers.delete(handler);
+          };
+        },
+        onPeerLeave: (handler) => {
+          leaveHandlers.add(handler);
+          return () => {
+            leaveHandlers.delete(handler);
+          };
+        },
+        getPeerIds: () => Array.from(knownPeers.keys()),
+        leave: async () => {
+          if (!active) return;
+          active = false;
+          clearInterval(presenceTimer);
+          publishRaw(`${topicBase}/pleave`, {
+            mid: makeMid(),
+            from: selfPeerId,
+            p: { t: Date.now() },
+          });
+          rooms.delete(roomId);
+          for (const client of clients) {
+            if (client.connected) {
+              try {
+                client.unsubscribe(wildcard);
+              } catch {
+                // ignore
+              }
+            }
+          }
+          messageHandlers.clear();
+          joinHandlers.clear();
+          leaveHandlers.clear();
+          knownPeers.clear();
+        },
+      };
     },
   };
 };
+
+export const createDefaultTransport = createMqttTransport;
 
 // --- In-Memory Hub for Deterministic Multi-Peer Vitest Integration Tests ---
 
@@ -179,6 +422,7 @@ export const createInMemoryTransportHub = (): InMemoryTransportHub => {
   return {
     createPeerTransport: (peerId: string): TransportFactory => ({
       getProviderName: () => 'memory',
+      getConnectedCount: () => 1,
       joinRoom: async (roomId: string) => {
         const room = ensureRoom(roomId);
         const existing = room.get(peerId);

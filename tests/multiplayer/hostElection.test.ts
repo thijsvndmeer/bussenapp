@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { electNextHost, applyHostMigrationToSnapshot } from '../../src/multiplayer/hostElection';
-import { RoomParticipant, SyncedGameSnapshot } from '../../src/multiplayer/types';
+import { electNextHost, applyHostMigrationToSnapshot, shouldYieldToOtherLobby } from '../../src/multiplayer/hostElection';
+import { LobbyBeacon, RoomParticipant, SyncedGameSnapshot } from '../../src/multiplayer/types';
 import { CardStyle, GamePhase, RoundStep } from '../../types';
 
 const makeParticipant = (overrides: Partial<RoomParticipant>): RoomParticipant => ({
@@ -99,5 +99,30 @@ describe('hostElection', () => {
     expect(migrated.participants.find((p) => p.clientId === 'c_host')?.connected).toBe(false);
     expect(migrated.participants.find((p) => p.clientId === 'c_bob')?.isHost).toBe(true);
     expect(migrated.players.find((p) => p.id === 'guest_1')?.ownerClientId).toBe('c_bob');
+  });
+
+  it('breaks simultaneous lobby creation ties deterministically', () => {
+    const base: LobbyBeacon = {
+      roomCode: 'AAAA',
+      hostClientId: 'c_b',
+      hostName: 'B',
+      playerCount: 1,
+      maxPlayers: 12,
+      locked: false,
+      started: false,
+      createdAt: 1000,
+      updatedAt: 1000,
+      source: 'wifi',
+    };
+    const bigger: LobbyBeacon = { ...base, roomCode: 'BBBB', hostClientId: 'c_z', playerCount: 2, createdAt: 2000 };
+    const earlier: LobbyBeacon = { ...base, roomCode: 'CCCC', hostClientId: 'c_z', createdAt: 500 };
+    const lowerId: LobbyBeacon = { ...base, roomCode: 'DDDD', hostClientId: 'c_a', createdAt: 1000 };
+    const locked: LobbyBeacon = { ...base, roomCode: 'EEEE', hostClientId: 'c_a', playerCount: 5, locked: true };
+
+    expect(shouldYieldToOtherLobby(base, bigger)).toBe(true);
+    expect(shouldYieldToOtherLobby(base, earlier)).toBe(true);
+    expect(shouldYieldToOtherLobby(base, lowerId)).toBe(true);
+    expect(shouldYieldToOtherLobby(lowerId, base)).toBe(false);
+    expect(shouldYieldToOtherLobby(base, locked)).toBe(false);
   });
 });

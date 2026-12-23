@@ -1,4 +1,21 @@
-import { RoomParticipant, SyncedGameSnapshot } from './types';
+import { LobbyBeacon, RoomParticipant, SyncedGameSnapshot } from './types';
+
+/**
+ * Deterministic tie-breaker when two phones auto-create solo lobbies on the same
+ * Wi-Fi/geo bucket at the same instant. Returns true if `mine` should dissolve and
+ * merge into `other`.
+ */
+export const shouldYieldToOtherLobby = (mine: LobbyBeacon, other: LobbyBeacon): boolean => {
+  if (other.roomCode === mine.roomCode) return false;
+  if (other.locked || other.started || other.playerCount >= other.maxPlayers) return false;
+  if (other.playerCount !== mine.playerCount) {
+    return other.playerCount > mine.playerCount;
+  }
+  if (other.createdAt !== mine.createdAt) {
+    return other.createdAt < mine.createdAt;
+  }
+  return other.hostClientId.localeCompare(mine.hostClientId) < 0;
+};
 
 /**
  * Deterministic host election: picks the earliest-joined connected non-guest participant.

@@ -27,6 +27,9 @@ export default defineConfig(({ mode }) => {
         '@': path.resolve(__dirname, '.'),
       }
     },
+    optimizeDeps: {
+      include: ['qrcode'],
+    },
     build: {
       target: 'es2020',
       sourcemap: false,

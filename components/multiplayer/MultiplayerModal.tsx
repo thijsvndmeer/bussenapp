@@ -1,20 +1,23 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Crown,
   Lock,
+  LogOut,
   MapPin,
   Play,
+  Plus,
   QrCode,
   Radio,
+  Trash2,
   Unlock,
   UserPlus,
   Users,
   Wifi,
   X,
-  LogOut,
-  Trash2,
 } from 'lucide-react';
 import { UITheme } from '../../types';
 import { PlayerAvatar } from '../../src/components/ui/PlayerAvatar';
@@ -30,6 +33,7 @@ interface MultiplayerModalProps {
   onJoinedRoom?: () => void;
   onLeaveRoom?: () => void;
   initialSettings?: Partial<SyncedGameSettings>;
+  defaultPlayerName?: string;
   initialJoinCode?: string | null;
   initialJoinSecret?: string | null;
   t: (key: string) => string;
@@ -61,6 +65,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   onJoinedRoom,
   onLeaveRoom,
   initialSettings,
+  defaultPlayerName,
   initialJoinCode,
   initialJoinSecret,
   t,
@@ -70,9 +75,11 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const titleId = useId();
   const lastCopyMsgRef = useRef('');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoEnteredRef = useRef(false);
 
   const role = useMultiplayerStore((s) => s.role);
   const status = useMultiplayerStore((s) => s.status);
+  const brokerCount = useMultiplayerStore((s) => s.brokerCount);
   const roomCode = useMultiplayerStore((s) => s.roomCode);
   const locked = useMultiplayerStore((s) => s.locked);
   const profile = useMultiplayerStore((s) => s.profile);
@@ -81,21 +88,21 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const nearbyStatus = useMultiplayerStore((s) => s.nearbyStatus);
   const error = useMultiplayerStore((s) => s.error);
 
-  const [nameInput, setNameInput] = useState(profile.name || '');
+  const [nameInput, setNameInput] = useState(profile.name || defaultPlayerName || '');
   const [joinCodeInput, setJoinCodeInput] = useState(initialJoinCode || '');
   const [guestNameInput, setGuestNameInput] = useState('');
   const [showQr, setShowQr] = useState(false);
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [qrSvg, setQrSvg] = useState<string>('');
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [copyAnnouncement, setCopyAnnouncement] = useState('');
-  const [autoJoinPaused, setAutoJoinPaused] = useState(false);
 
   const isMetro = theme === UITheme.METRO;
   const isStars = theme === UITheme.STARS;
   const isBeer = theme === UITheme.BEER;
   const isCalm = theme === UITheme.CALM;
 
-  // Open/close native <dialog> via showModal() / close()
+  // Open/close native <dialog> and automatically discover/create a shared nearby room
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -108,20 +115,34 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           dialog.setAttribute('open', '');
         }
       }
-      setNameInput(useMultiplayerStore.getState().profile.name || '');
-      if (initialJoinCode) {
-        setJoinCodeInput(normalizeRoomCode(initialJoinCode));
-      } else if (useMultiplayerStore.getState().role === 'idle') {
-        setAutoJoinPaused(false);
-        void mpSession.startNearbyScan({ autoJoin: true });
+
+      const currentProfile = useMultiplayerStore.getState().profile;
+      const resolvedName = (currentProfile.name || defaultPlayerName || '').trim().slice(0, 12);
+      setNameInput(resolvedName);
+
+      if (useMultiplayerStore.getState().role === 'idle' && !autoEnteredRef.current) {
+        autoEnteredRef.current = true;
+        onHostCreated?.();
+        if (initialJoinCode) {
+          const code = normalizeRoomCode(initialJoinCode);
+          setJoinCodeInput(code);
+          onJoinedRoom?.();
+          void mpSession.joinRoom(code, initialJoinSecret ?? undefined, resolvedName ? { name: resolvedName } : undefined);
+        } else {
+          void mpSession.enterNearbyMultiplayer(
+            initialSettings,
+            resolvedName ? { name: resolvedName } : undefined
+          );
+        }
       }
-    } else if (dialog.open) {
-      dialog.close();
+    } else {
+      autoEnteredRef.current = false;
+      if (dialog.open) dialog.close();
       if (useMultiplayerStore.getState().role === 'idle') {
         void mpSession.stopNearbyScan();
       }
     }
-  }, [isOpen, initialJoinCode]);
+  }, [isOpen, initialJoinCode, initialJoinSecret]);
 
   // Fallback light-dismiss for browsers lacking `closedby` (e.g. Safari)
   useEffect(() => {
@@ -191,7 +212,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     return trimmed || 'Player';
   };
 
-  const handleHostClick = async () => {
+  const handleHostNewClick = async () => {
     const name = commitName();
     onHostCreated?.();
     await mpSession.hostRoom(initialSettings, { name });
@@ -201,6 +222,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     const name = commitName();
     onJoinedRoom?.();
     await mpSession.joinRoom(code, secret, { name });
+    setJoinCodeInput('');
   };
 
   const handleAddGuest = () => {
@@ -245,7 +267,8 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     ? 'bg-[#0b0d19]/95 border border-white/15 rounded-[2rem] shadow-[0_24px_60px_rgba(0,0,0,0.8)] backdrop-blur-2xl'
     : 'bg-slate-900/95 border border-white/15 rounded-3xl shadow-[0_24px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl';
 
-  const openBeacons = nearbyLobbies.filter((b) => !b.locked && !b.started && b.playerCount < b.maxPlayers);
+  const isOnline = status === 'connected' && brokerCount > 0;
+  const otherNearbyLobbies = nearbyLobbies.filter((b) => b.roomCode !== roomCode);
 
   return (
     <dialog
@@ -260,7 +283,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className={`w-9 h-9 flex items-center justify-center shrink-0 ${isMetro ? 'bg-[var(--theme-accent,#fb7185)] text-black rounded-none' : 'bg-white/10 border border-white/15 rounded-xl text-white'}`}>
-              <Radio size={18} className={nearbyStatus.isScanning && role === 'idle' ? 'animate-pulse text-emerald-400' : ''} />
+              <Radio size={18} className={status === 'scanning' || status === 'connecting' ? 'animate-pulse text-emerald-400' : 'text-emerald-300'} />
             </div>
             <div className="min-w-0">
               <h1 id={titleId} className="text-lg font-black uppercase tracking-wider leading-tight truncate">
@@ -268,7 +291,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </h1>
               <p className="text-[11px] text-slate-400 font-bold uppercase tracking-widest leading-tight">
                 {role === 'idle'
-                  ? t('Zoeken naar tafels in de buurt')
+                  ? t('Automatisch verbinden...')
                   : `${t('Kamer')} ${roomCode || ''}`}
               </p>
             </div>
@@ -285,162 +308,90 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
 
         {/* Error Banner */}
         {error && (
-          <div className="rounded-xl border border-red-500/40 bg-red-950/60 px-3.5 py-2.5 text-xs font-bold text-red-200">
-            {t(error)}
+          <div className="rounded-xl border border-red-500/40 bg-red-950/60 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-red-200">
+            <span className="min-w-0">{t(error)}</span>
+            <button
+              type="button"
+              onClick={async () => {
+                await mpSession.leaveRoom();
+                const name = commitName();
+                onHostCreated?.();
+                void mpSession.enterNearbyMultiplayer(initialSettings, { name });
+              }}
+              className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[10px] font-black uppercase tracking-wider text-white shrink-0 cursor-pointer"
+            >
+              {t('Opnieuw proberen')}
+            </button>
           </div>
         )}
 
-        {/* ENTRY / NEARBY RADAR VIEW */}
+        {/* BRIEF AUTO-SCAN / CONNECTING VIEW */}
         {role === 'idle' && (
-          <div className="flex flex-col gap-4">
-            {/* Local Profile Name */}
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+          <div className="flex flex-col gap-4 py-2">
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-6 flex flex-col items-center justify-center gap-3 text-center">
+              <div className="relative flex h-12 w-12 items-center justify-center">
+                <span className="mp-radar-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400/50" />
+                <Wifi size={24} className="relative text-emerald-300" />
+              </div>
+              <p className="text-sm font-black uppercase tracking-wider text-white">
+                {t('Zoeken naar tafel in de buurt...')}
+              </p>
+              <p className="text-xs text-slate-400 font-medium">
+                {t('Maakt automatisch verbinding of opent direct een tafel.')}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleHostNewClick}
+              className="w-full py-3 rounded-xl border border-white/15 bg-white/10 hover:bg-white/15 text-xs font-black uppercase tracking-widest text-white cursor-pointer"
+            >
+              {t('Direct eigen tafel maken')}
+            </button>
+          </div>
+        )}
+
+        {/* UNIFIED DYNAMIC ROOM VIEW */}
+        {role !== 'idle' && (
+          <div className="flex flex-col gap-3.5">
+            {/* Inline Editable Player Name */}
+            <div className="flex items-center gap-2">
+              <label className="text-[10px] font-black uppercase tracking-widest text-slate-400 shrink-0">
                 {t('Jouw naam')}
               </label>
               <input
                 type="text"
-                autoFocus
                 value={nameInput}
                 onChange={(e) => setNameInput(e.target.value)}
                 onBlur={commitName}
+                onKeyDown={(e) => e.key === 'Enter' && commitName()}
                 maxLength={12}
                 placeholder={t('Naam...')}
-                className="w-full rounded-xl bg-black/40 border border-white/15 px-3.5 py-3 text-base font-bold text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
+                className="flex-1 min-w-0 rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-sm font-bold text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
               />
             </div>
 
-            {/* Nearby Radar */}
-            <div className="rounded-2xl border border-white/10 bg-black/30 p-3.5 flex flex-col gap-3">
+            {/* Compact Room Code + Share / QR / Lock Bar */}
+            <div className="rounded-2xl border border-white/10 bg-black/30 p-3 flex flex-col gap-2.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-emerald-300">
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="mp-radar-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400" />
-                  </span>
-                  {t('In de buurt')}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isOnline ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`} />
+                  <div className="min-w-0">
+                    <span className="font-mono text-2xl font-black tracking-[0.2em] text-white leading-none block">
+                      {roomCode || '----'}
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                      {brokerCount === 0
+                        ? t('Server verbinden...')
+                        : isOnline
+                        ? locked
+                          ? t('Vergrendeld (auto-join uit)')
+                          : t('Open (auto-join aan)')
+                        : t('Verbinden...')}
+                    </span>
+                  </div>
                 </div>
-                <span className="flex items-center gap-1 text-[10px] font-bold text-slate-400">
-                  <Wifi size={12} />
-                  {nearbyStatus.wifiIpHash ? t('Wi-Fi actief') : t('Scannen...')}
-                </span>
-              </div>
-
-              {openBeacons.length === 1 && !autoJoinPaused && (
-                <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-500/15 border border-emerald-400/35 px-3 py-2">
-                  <span className="text-xs font-bold text-emerald-200 truncate">
-                    {t('Automatisch verbinden met')} {openBeacons[0].hostName}...
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      mpSession.cancelAutoJoin();
-                      setAutoJoinPaused(true);
-                    }}
-                    className="text-[10px] font-black uppercase tracking-wider text-white bg-black/40 px-2.5 py-1 rounded-lg cursor-pointer shrink-0"
-                  >
-                    {t('Stop')}
-                  </button>
-                </div>
-              )}
-
-              {nearbyLobbies.length > 0 ? (
-                <div className="flex flex-col gap-2">
-                  {nearbyLobbies.map((lobby) => (
-                    <button
-                      key={lobby.roomCode}
-                      type="button"
-                      disabled={lobby.locked || lobby.started}
-                      onClick={() => handleJoinClick(lobby.roomCode, lobby.roomSecret)}
-                      className="w-full flex items-center justify-between gap-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 px-3.5 py-2.5 text-left transition-all active:scale-[0.98] disabled:opacity-50 cursor-pointer"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-black text-white truncate">
-                          {lobby.hostName}
-                        </p>
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          {lobby.roomCode} • {lobby.playerCount}/{lobby.maxPlayers} {t('spelers')}
-                        </p>
-                      </div>
-                      <span className="text-[11px] font-black uppercase tracking-wider text-emerald-300 shrink-0">
-                        {lobby.locked ? t('Vergrendeld') : lobby.started ? t('Bezig') : t('Deelnemen')}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-slate-400 font-medium">
-                  {t('Geen open tafels op dezelfde Wi-Fi gevonden.')}
-                </p>
-              )}
-
-              {nearbyStatus.geoStatus !== 'granted' && (
-                <button
-                  type="button"
-                  onClick={() => void mpSession.enableGeoNearby()}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 py-2 text-[11px] font-bold text-slate-200 cursor-pointer transition-colors"
-                >
-                  <MapPin size={13} />
-                  {nearbyStatus.geoStatus === 'denied'
-                    ? t('Locatie geweigerd — gebruik kamercode')
-                    : t('Locatie aanzetten voor 4G/5G in de buurt')}
-                </button>
-              )}
-            </div>
-
-            {/* Primary Host Button */}
-            <button
-              type="button"
-              onClick={handleHostClick}
-              className={`w-full py-3.5 px-5 font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2 transition-all active:scale-[0.98] cursor-pointer ${
-                isMetro
-                  ? 'bg-[var(--theme-accent,#fb7185)] text-slate-950 border-2 border-white shadow-[4px_4px_0_rgba(0,0,0,0.9)]'
-                  : isBeer
-                  ? 'rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 shadow-lg'
-                  : 'rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-600 text-white shadow-lg'
-              }`}
-            >
-              <Crown size={18} />
-              {t('Nieuwe Tafel Hosten')}
-            </button>
-
-            {/* Manual Room Code Join */}
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={joinCodeInput}
-                onChange={(e) => setJoinCodeInput(normalizeRoomCode(e.target.value))}
-                placeholder="K7MP"
-                maxLength={6}
-                className="flex-1 min-w-0 rounded-xl bg-black/40 border border-white/15 px-3.5 py-2.5 text-center font-mono text-base font-black uppercase tracking-[0.25em] text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-400"
-              />
-              <button
-                type="button"
-                disabled={joinCodeInput.length < 4}
-                onClick={() => handleJoinClick(joinCodeInput, initialJoinCode === joinCodeInput ? initialJoinSecret ?? undefined : undefined)}
-                className="px-4 py-2.5 rounded-xl bg-white text-slate-950 font-black text-xs uppercase tracking-wider disabled:opacity-40 cursor-pointer shrink-0"
-              >
-                {t('Join')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* CONNECTED LOBBY VIEW */}
-        {role !== 'idle' && (
-          <div className="flex flex-col gap-4">
-            {/* Room Code + Actions */}
-            <div className="rounded-2xl border border-white/10 bg-black/30 p-3.5 flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 block">
-                    {t('Kamercode')}
-                  </span>
-                  <span className="font-mono text-3xl font-black tracking-[0.2em] text-white">
-                    {roomCode || '----'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <span className="relative inline-flex items-center">
                     <button
                       type="button"
@@ -495,25 +446,29 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   </p>
                 </div>
               )}
-
-              <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 pt-1">
-                <span className="flex items-center gap-1.5">
-                  <span className={`w-2 h-2 rounded-full ${status === 'connected' ? 'bg-emerald-400' : status === 'reconnecting' ? 'bg-amber-400 animate-pulse' : 'bg-slate-500'}`} />
-                  {status === 'connected' ? t('Verbonden') : status === 'reconnecting' ? t('Opnieuw verbinden...') : t('Verbinden...')}
-                </span>
-                <span>{locked ? t('Vergrendeld (auto-join uit)') : t('Open (auto-join aan)')}</span>
-              </div>
             </div>
 
-            {/* Participants Roster */}
+            {/* Live Players List */}
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between px-1">
                 <span className="text-[11px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
                   <Users size={13} />
                   {t('Spelers')} ({participants.length}/{MAX_MULTIPLAYER_PLAYERS})
                 </span>
+                {brokerCount === 0 ? (
+                  <span className="text-[10px] font-bold text-amber-300 flex items-center gap-1 font-mono">
+                    <Wifi size={11} className="animate-pulse" />
+                    {t('Server verbinden...')}
+                  </span>
+                ) : nearbyStatus.wifiIpHash ? (
+                  <span className="text-[10px] font-bold text-emerald-300 flex items-center gap-1 font-mono">
+                    <Wifi size={11} />
+                    {t('Wi-Fi actief')} #{nearbyStatus.wifiIpHash.slice(-4)}
+                  </span>
+                ) : null}
               </div>
-              <div className="flex flex-col gap-2 max-h-52 overflow-y-auto pr-1">
+
+              <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1">
                 {participants.map((p) => (
                   <div
                     key={p.playerId}
@@ -534,7 +489,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                             image: p.image,
                           }}
                           size="custom"
-                          className="w-9 h-9 text-xs"
+                          className="w-8 h-8 text-xs"
                           theme={theme}
                         />
                         <span
@@ -567,9 +522,8 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 ))}
               </div>
 
-              {/* Host Add Local Guest */}
               {role === 'host' && participants.length < MAX_MULTIPLAYER_PLAYERS && (
-                <div className="flex items-center gap-2 pt-1">
+                <div className="flex items-center gap-2 pt-0.5">
                   <input
                     type="text"
                     value={guestNameInput}
@@ -592,39 +546,125 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               )}
             </div>
 
-            {/* Footer Actions */}
-            <div className="flex flex-col gap-2 pt-1">
-              {role === 'host' ? (
-                <button
-                  type="button"
-                  disabled={participants.length < 2}
-                  onClick={() => {
-                    onStartMultiplayerGame();
-                    dialogRef.current?.close();
-                  }}
-                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-600 text-white font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer active:scale-[0.98]"
-                >
-                  <Play size={18} fill="currentColor" />
-                  {t('Start Multiplayer')}
-                </button>
-              ) : (
-                <div className="w-full py-3 rounded-2xl bg-white/5 border border-white/10 text-center text-xs font-bold uppercase tracking-widest text-slate-300">
-                  {t('Wachten tot de host start...')}
-                </div>
-              )}
+            {/* Other nearby tables surfaced directly for 1-tap switch */}
+            {otherNearbyLobbies.length > 0 && (
+              <div className="flex flex-col gap-1.5 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-2.5">
+                <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300 px-1">
+                  {t('Andere tafel in de buurt')}
+                </span>
+                {otherNearbyLobbies.map((lobby) => (
+                  <button
+                    key={lobby.roomCode}
+                    type="button"
+                    disabled={lobby.locked || lobby.started}
+                    onClick={() => handleJoinClick(lobby.roomCode, lobby.roomSecret)}
+                    className="w-full flex items-center justify-between rounded-xl bg-black/30 hover:bg-black/45 border border-white/10 px-3 py-2 text-left text-xs disabled:opacity-50 cursor-pointer"
+                  >
+                    <span className="font-bold text-white truncate">
+                      {lobby.hostName} ({lobby.roomCode})
+                    </span>
+                    <span className="font-black uppercase text-emerald-300 shrink-0">
+                      {lobby.playerCount}/{lobby.maxPlayers} · {t('Deelnemen')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
 
+            {/* Primary Start Action — ANY connected player can start once >=2 players are in! */}
+            {participants.length >= 2 ? (
               <button
                 type="button"
                 onClick={() => {
-                  onLeaveRoom?.();
-                  void mpSession.leaveRoom();
+                  onStartMultiplayerGame();
+                  dialogRef.current?.close();
                 }}
-                className="w-full py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider text-red-300 hover:bg-red-500/10 flex items-center justify-center gap-1.5 cursor-pointer"
+                className={`w-full py-3.5 font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all ${
+                  isMetro
+                    ? 'bg-[var(--theme-accent,#fb7185)] text-slate-950 border-2 border-white shadow-[4px_4px_0_rgba(0,0,0,0.9)]'
+                    : isBeer
+                    ? 'rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 shadow-lg'
+                    : 'rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-600 text-white shadow-lg'
+                }`}
               >
-                <LogOut size={14} />
-                {t('Tafel verlaten')}
+                <Play size={18} fill="currentColor" />
+                {t('Start Multiplayer')}
               </button>
+            ) : (
+              <div className="w-full py-3 px-4 rounded-2xl bg-white/5 border border-white/10 text-center text-xs font-bold text-slate-300 animate-pulse">
+                {t('Open Multiplayer op een andere telefoon om samen te spelen')}
+              </div>
+            )}
+
+            {/* Collapsible Code / Switch Table / 4G Nearby */}
+            <div className="rounded-xl border border-white/10 bg-black/20 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowMoreOptions((v) => !v)}
+                className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-slate-400 hover:text-white cursor-pointer"
+              >
+                <span>{t('Code / Andere tafel / 4G')}</span>
+                {showMoreOptions ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+              </button>
+
+              {showMoreOptions && (
+                <div className="px-3 pb-3 pt-1 flex flex-col gap-2.5 border-t border-white/10">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(normalizeRoomCode(e.target.value))}
+                      placeholder="K7MP"
+                      maxLength={6}
+                      className="flex-1 min-w-0 rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-center font-mono text-sm font-black uppercase tracking-[0.25em] text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-400"
+                    />
+                    <button
+                      type="button"
+                      disabled={joinCodeInput.length < 4}
+                      onClick={() => handleJoinClick(joinCodeInput)}
+                      className="px-3.5 py-2 rounded-xl bg-white text-slate-950 font-black text-xs uppercase tracking-wider disabled:opacity-40 cursor-pointer shrink-0"
+                    >
+                      {t('Join')}
+                    </button>
+                  </div>
+
+                  {nearbyStatus.geoStatus !== 'granted' && (
+                    <button
+                      type="button"
+                      onClick={() => void mpSession.enableGeoNearby()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 py-2 text-[11px] font-bold text-slate-200 cursor-pointer"
+                    >
+                      <MapPin size={13} />
+                      {nearbyStatus.geoStatus === 'denied'
+                        ? t('Locatie geweigerd — gebruik kamercode')
+                        : t('Locatie aanzetten voor 4G/5G in de buurt')}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleHostNewClick}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 py-2 text-[11px] font-bold text-slate-200 cursor-pointer"
+                  >
+                    <Plus size={13} />
+                    {t('Nieuwe aparte tafel')}
+                  </button>
+                </div>
+              )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onLeaveRoom?.();
+                void mpSession.leaveRoom();
+                dialogRef.current?.close();
+              }}
+              className="w-full py-2 rounded-xl text-xs font-bold uppercase tracking-wider text-red-300 hover:bg-red-500/10 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <LogOut size={14} />
+              {t('Tafel verlaten')}
+            </button>
           </div>
         )}
       </div>

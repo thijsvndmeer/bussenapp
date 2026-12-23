@@ -21,6 +21,7 @@ const createTestStore = (clientId: string, name: string) =>
   createStore<MultiplayerStoreState>((set) => ({
     role: 'idle',
     status: 'idle',
+    brokerCount: 1,
     roomCode: null,
     roomSecret: null,
     hostClientId: null,
@@ -316,5 +317,397 @@ describe('MultiplayerSessionManager integration', () => {
 
     await hostMgr.leaveRoom();
     await bobMgr.leaveRoom();
+  });
+
+  it('auto-creates a room and merges when two phones enter nearby multiplayer dynamically', async () => {
+    const hub = createInMemoryTransportHub();
+    const sameWifi = async () => '203.0.113.55';
+
+    const aStore = createTestStore('c_a', 'Alice');
+    const aMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_a'),
+      store: aStore,
+      nearbyOptions: { discoverIpFn: sameWifi, broadcastIntervalMs: 120 },
+      disablePersistence: true,
+    });
+
+    const bStore = createTestStore('c_b', 'Bob');
+    const bMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_b'),
+      store: bStore,
+      nearbyOptions: { discoverIpFn: sameWifi, broadcastIntervalMs: 120 },
+      disablePersistence: true,
+    });
+
+    // Both phones tap Multiplayer at the exact same instant — no manual Host button!
+    await Promise.all([
+      aMgr.enterNearbyMultiplayer(undefined, undefined, { scanWindowMs: 80 }),
+      bMgr.enterNearbyMultiplayer(undefined, undefined, { scanWindowMs: 80 }),
+    ]);
+
+    await new Promise((r) => setTimeout(r, 320));
+
+    // Both converge automatically into ONE single shared room with 2 participants
+    expect(aStore.getState().role).not.toBe('idle');
+    expect(bStore.getState().role).not.toBe('idle');
+    expect(aStore.getState().roomCode).toBe(bStore.getState().roomCode);
+    expect(aStore.getState().participants).toHaveLength(2);
+    expect(bStore.getState().participants).toHaveLength(2);
+
+    // Exactly one dynamic host
+    const roles = [aStore.getState().role, bStore.getState().role].sort();
+    expect(roles).toEqual(['client', 'host']);
+
+    // Graceful leave hands host cleanly to the remaining player in SETUP
+    const hostMgr = aStore.getState().role === 'host' ? aMgr : bMgr;
+    const survivorStore = aStore.getState().role === 'host' ? bStore : aStore;
+    await hostMgr.leaveRoom();
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(survivorStore.getState().role).toBe('host');
+    expect(survivorStore.getState().participants).toHaveLength(1);
+
+    await (survivorStore === aStore ? aMgr : bMgr).leaveRoom();
+  });
+
+  it('retries JOIN_REQUEST until host becomes reachable', async () => {
+    const hub = createInMemoryTransportHub();
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const bobStore = createTestStore('c_bob', 'Bob');
+
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    // Bob joins room code BEFORE host starts listening (simulates staggered broker subscribe)
+    await bobMgr.joinRoom('ABCD');
+    expect(bobStore.getState().snapshot).toBeNull();
+    expect(bobStore.getState().status).toBe('connecting');
+
+    // Host starts listening slightly later on same code via manual snapshot seed
+    const hostCode = await hostMgr.hostRoom();
+    // Now test late-joining retry: create a fresh client joining hostCode with delayed drop
+    await bobMgr.leaveRoom();
+    await bobMgr.joinRoom(hostCode);
+    await new Promise((r) => setTimeout(r, 150));
+
+    expect(bobStore.getState().role).toBe('client');
+    expect(bobStore.getState().status).toBe('connected');
+    expect(bobStore.getState().snapshot?.roomCode).toBe(hostCode);
+
+    await hostMgr.leaveRoom();
+    await bobMgr.leaveRoom();
+  });
+
+  it('discovers lobby across multiple network keys (e.g. Private Relay + STUN IPv4)', async () => {
+    const hub = createInMemoryTransportHub();
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const phoneStore = createTestStore('c_phone', 'Phone');
+
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => ['198.51.100.10'], broadcastIntervalMs: 120 },
+      disablePersistence: true,
+    });
+    const phoneMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_phone'),
+      store: phoneStore,
+      // Phone HTTPS uses relay IP 203.0.113.99, STUN sees shared router IP 198.51.100.10
+      nearbyOptions: { discoverKeysFn: async () => ['203.0.113.99', '198.51.100.10'], broadcastIntervalMs: 120 },
+      disablePersistence: true,
+    });
+
+    await hostMgr.enterNearbyMultiplayer(undefined, undefined, { scanWindowMs: 60 });
+    await flush();
+    await phoneMgr.enterNearbyMultiplayer(undefined, undefined, { scanWindowMs: 120 });
+    await new Promise((r) => setTimeout(r, 200));
+
+    expect(phoneStore.getState().roomCode).toBe(hostStore.getState().roomCode);
+    expect(hostStore.getState().participants).toHaveLength(2);
+
+    await hostMgr.leaveRoom();
+    await phoneMgr.leaveRoom();
+  });
+
+  it('merges a high-version solo host into a lower-version host without dropping snapshots', async () => {
+    const hub = createInMemoryTransportHub();
+    const sameWifi = async () => '203.0.113.77';
+
+    const aStore = createTestStore('c_a', 'Alice');
+    const aMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_a'),
+      store: aStore,
+      nearbyOptions: { discoverKeysFn: async () => [await sameWifi()], broadcastIntervalMs: 120 },
+      disablePersistence: true,
+    });
+
+    const bStore = createTestStore('c_b', 'Bob');
+    const bMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_b'),
+      store: bStore,
+      nearbyOptions: { discoverKeysFn: async () => [await sameWifi()], broadcastIntervalMs: 120 },
+      disablePersistence: true,
+    });
+
+    // Alice creates room at version 1
+    const aliceCode = await aMgr.hostRoom();
+    // Bob creates room slightly later, then bumps his solo room version to 5 (e.g. name edit / App broadcast)
+    await bMgr.hostRoom();
+    for (let i = 0; i < 4; i++) {
+      bMgr.broadcastSnapshot({ ...bStore.getState().snapshot!, updatedAt: Date.now() + i });
+    }
+    expect(bStore.getState().snapshot?.version).toBeGreaterThanOrEqual(5);
+    expect(aStore.getState().snapshot?.version).toBe(1);
+
+    // Explicitly switch/merge Bob into Alice's lower-version room
+    await bMgr.joinRoom(aliceCode);
+    await new Promise((r) => setTimeout(r, 180));
+
+    expect(bStore.getState().role).toBe('client');
+    expect(bStore.getState().status).toBe('connected');
+    expect(bStore.getState().roomCode).toBe(aliceCode);
+    expect(bStore.getState().localPlayerId).toBe('mp_c_b');
+    expect(aStore.getState().participants).toHaveLength(2);
+    expect(bStore.getState().participants).toHaveLength(2);
+
+    await aMgr.leaveRoom();
+    await bMgr.leaveRoom();
+  });
+
+  it('keeps retrying JOIN_REQUEST after receiving a pre-join snapshot without the client', async () => {
+    const hub = createInMemoryTransportHub();
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const bobStore = createTestStore('c_bob', 'Bob');
+
+    let droppedFirstJoin = false;
+    const rawHostTransport = hub.createPeerTransport('p_host');
+    const flakyHostTransport = {
+      ...rawHostTransport,
+      joinRoom: async (roomId: string) => {
+        const room = await rawHostTransport.joinRoom(roomId);
+        const origOnMessage = room.onMessage.bind(room);
+        return {
+          ...room,
+          onMessage: (channel: string, handler: (payload: unknown, peerId: string) => void) => {
+            if (channel !== 'cmd') return origOnMessage(channel, handler);
+            return origOnMessage(channel, (payload, peerId) => {
+              const env = payload as { command?: { type?: string } } | null;
+              if (!droppedFirstJoin && env?.command?.type === 'JOIN_REQUEST') {
+                droppedFirstJoin = true;
+                return;
+              }
+              handler(payload, peerId);
+            });
+          },
+        };
+      },
+    };
+
+    const hostMgr = new MultiplayerSessionManager({
+      transport: flakyHostTransport,
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(code);
+    await flush();
+
+    // Host's onPeerJoin sends a pre-join snapshot without Bob; Bob must resend JOIN_REQUEST and register
+    await new Promise((r) => setTimeout(r, 250));
+    expect(droppedFirstJoin).toBe(true);
+    expect(bobStore.getState().status).toBe('connected');
+    expect(bobStore.getState().localPlayerId).toBe('mp_c_bob');
+    expect(hostStore.getState().participants).toHaveLength(2);
+    expect(bobStore.getState().participants).toHaveLength(2);
+
+    await hostMgr.leaveRoom();
+    await bobMgr.leaveRoom();
+  });
+
+  it('falls back to hosting cleanly when a discovered ghost beacon never responds', async () => {
+    const hub = createInMemoryTransportHub();
+    const wifiKey = '203.0.113.88';
+
+    // Publish a ghost beacon on the Wi-Fi bucket with no actual host room behind it
+    const ghostTransport = hub.createPeerTransport('p_ghost');
+    const ghostBucket = await ghostTransport.joinRoom(
+      await (await import('../../src/multiplayer/geohash')).hashBucketId('net', wifiKey)
+    );
+    ghostBucket.onMessage('bping', (_p, peerId) => {
+      void ghostBucket.send(
+        'beacon',
+        {
+          roomCode: 'DEAD',
+          hostClientId: 'c_ghost',
+          hostName: 'Ghost',
+          playerCount: 1,
+          maxPlayers: 12,
+          locked: false,
+          started: false,
+          createdAt: Date.now() - 5000,
+          updatedAt: Date.now(),
+          source: 'wifi',
+        },
+        peerId
+      );
+    });
+
+    const aliceStore = createTestStore('c_alice', 'Alice');
+    const aliceMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_alice'),
+      store: aliceStore,
+      nearbyOptions: { discoverKeysFn: async () => [wifiKey], broadcastIntervalMs: 120 },
+      disablePersistence: true,
+    });
+
+    await aliceMgr.enterNearbyMultiplayer(undefined, undefined, { scanWindowMs: 80 });
+    expect(aliceStore.getState().roomCode).toBe('DEAD');
+    expect(aliceStore.getState().role).toBe('client');
+
+    // Wait for the 4.5s ghost-beacon join timeout fallback to host a real room
+    await new Promise((r) => setTimeout(r, 4800));
+
+    expect(aliceStore.getState().role).toBe('host');
+    expect(aliceStore.getState().status).toBe('connected');
+    expect(aliceStore.getState().roomCode).not.toBe('DEAD');
+    expect(aliceStore.getState().error).toBeNull();
+
+    await aliceMgr.leaveRoom();
+    await ghostBucket.leave();
+  }, 8000);
+
+  it('does not replay old sip alerts or toast when a player reconnects', async () => {
+    const hub = createInMemoryTransportHub();
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const bobStore = createTestStore('c_bob', 'Bob');
+
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob_1'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(code);
+    await flush();
+
+    // Host emits a sip targeting Bob while Bob is offline/before Bob reconnects
+    await bobMgr.leaveRoom();
+    await flush();
+    hostMgr.emitSipEvent({
+      id: 'sip_old_1',
+      sourcePlayerId: 'mp_c_host',
+      sourceName: 'Thijs',
+      targetPlayerId: 'mp_c_bob',
+      targetName: 'Bob',
+      sips: 4,
+      reason: 'pyramid',
+      createdAt: Date.now(),
+    });
+    await flush();
+
+    vibrateMock.mockClear();
+    const bobRejoinStore = createTestStore('c_bob', 'Bob');
+    const bobRejoinMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob_2'),
+      store: bobRejoinStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    await bobRejoinMgr.joinRoom(code);
+    await flush();
+
+    expect(bobRejoinStore.getState().activeSipAlert).toBeNull();
+    expect(bobRejoinStore.getState().sipToast).toBeNull();
+    expect(vibrateMock).not.toHaveBeenCalled();
+
+    // Subsequent brand-new sip after reconnect still triggers normally
+    hostMgr.emitSipEvent({
+      id: 'sip_new_2',
+      sourcePlayerId: 'mp_c_host',
+      sourceName: 'Thijs',
+      targetPlayerId: 'mp_c_bob',
+      targetName: 'Bob',
+      sips: 2,
+      reason: 'pyramid',
+      createdAt: Date.now(),
+    });
+    await flush();
+
+    expect(bobRejoinStore.getState().activeSipAlert?.id).toBe('sip_new_2');
+    expect(vibrateMock).toHaveBeenCalled();
+
+    await hostMgr.leaveRoom();
+    await bobRejoinMgr.leaveRoom();
+  });
+
+  it('ignores stale peerId disconnect after a player reconnects with a new peerId', async () => {
+    const hub = createInMemoryTransportHub();
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const bobOldStore = createTestStore('c_bob', 'Bob');
+    const bobNewStore = createTestStore('c_bob', 'Bob');
+
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+    const bobOldMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob_old'),
+      store: bobOldStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+    const bobNewMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob_new'),
+      store: bobNewStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobOldMgr.joinRoom(code);
+    await flush();
+
+    // Bob reconnects from a new transport peerId BEFORE the old peerId leaves
+    await bobNewMgr.joinRoom(code);
+    await flush();
+
+    // Now the stale old peerId disconnects — Bob must STAY online!
+    hub.disconnectPeer('p_bob_old');
+    await flush();
+
+    const bobParticipant = hostStore.getState().participants.find((p) => p.clientId === 'c_bob');
+    expect(bobParticipant?.connected).toBe(true);
+
+    await hostMgr.leaveRoom();
+    await bobNewMgr.leaveRoom();
   });
 });

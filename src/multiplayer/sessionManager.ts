@@ -1,9 +1,10 @@
 import { StoreApi } from 'zustand';
 import { CardStyle, GamePhase, Player, RoundStep } from '../../types';
 import { triggerHaptic, triggerSipAlertHaptic } from '../../services/haptics';
-import { applyHostMigrationToSnapshot, electNextHost } from './hostElection';
+import { applyHostMigrationToSnapshot, electNextHost, shouldYieldToOtherLobby } from './hostElection';
 import { NearbyDiscoveryManager, NearbyDiscoveryOptions } from './nearby';
-import { RoomHandle, TransportFactory, createTrysteroTransport } from './transport';
+import { clearNetworkKeyCache } from './stunIp';
+import { RoomHandle, TransportFactory, createMqttTransport } from './transport';
 import {
   CommandEnvelope,
   ControlMessage,
@@ -33,6 +34,9 @@ import {
   saveSessionTicket,
   useMultiplayerStore,
 } from './useMultiplayerStore';
+
+const SIP_EVENT_FRESH_MS = 10_000;
+const SIP_EVENT_RETENTION_MS = 30_000;
 
 const AVATAR_COLORS = [
   '#f43f5e',
@@ -84,20 +88,28 @@ export class MultiplayerSessionManager {
   private seenCommandIds = new Set<string>();
 
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private clientHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private autoJoinTimer: ReturnType<typeof setTimeout> | null = null;
+  private joinRetryTimer: ReturnType<typeof setInterval> | null = null;
+  private joinTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+  private resumeWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private sipToastTimer: ReturnType<typeof setTimeout> | null = null;
   private sipAlertTimer: ReturnType<typeof setTimeout> | null = null;
 
   private lastHostHeartbeatAt = 0;
+  private roomCreatedAt = 0;
   private autoJoinEnabled = false;
+  private isMergingRoom = false;
   private isLeaving = false;
   private migrationInProgress = false;
   private joinAttemptSecret: string | undefined;
+  private ignoredMergeRooms = new Map<string, number>();
+  private lastPreJoinResendAt = 0;
 
   constructor(options: SessionManagerOptions = {}) {
-    this.transport = options.transport ?? createTrysteroTransport();
+    this.transport = options.transport ?? createMqttTransport();
     this.store = options.store ?? useMultiplayerStore;
     this.nearby = new NearbyDiscoveryManager(this.transport, options.nearbyOptions);
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? HOST_HEARTBEAT_INTERVAL_MS;
@@ -110,6 +122,28 @@ export class MultiplayerSessionManager {
 
     this.nearby.setStatusListener((nearbyStatus) => {
       this.store.getState().setSessionState({ nearbyStatus });
+    });
+
+    this.store.getState().setSessionState({
+      brokerCount: this.transport.getConnectedCount?.() ?? 1,
+    });
+
+    this.transport.onConnectionChange?.((count) => {
+      const state = this.store.getState();
+      this.store.getState().setSessionState({ brokerCount: count });
+      if (count > 0) {
+        if (state.role === 'host' && state.snapshot) {
+          if (state.status !== 'connected') {
+            this.store.getState().setSessionState({ status: 'connected', error: null });
+          }
+          this.nearby.broadcastNow();
+          if (this.room) {
+            void this.room.send('state', state.snapshot);
+          }
+        }
+      } else if (state.role !== 'idle' && state.status === 'connected') {
+        this.store.getState().setSessionState({ status: 'reconnecting' });
+      }
     });
   }
 
@@ -235,15 +269,35 @@ export class MultiplayerSessionManager {
       maxPlayers: MAX_MULTIPLAYER_PLAYERS,
       locked: state.locked,
       started: state.snapshot.phase !== GamePhase.SETUP,
+      createdAt: this.roomCreatedAt || state.snapshot.updatedAt || Date.now(),
       updatedAt: Date.now(),
       source: 'wifi',
     };
+  }
+
+  private clearJoinTimers() {
+    if (this.joinRetryTimer) {
+      clearInterval(this.joinRetryTimer);
+      this.joinRetryTimer = null;
+    }
+    if (this.joinTimeoutTimer) {
+      clearTimeout(this.joinTimeoutTimer);
+      this.joinTimeoutTimer = null;
+    }
+    if (this.resumeWatchdogTimer) {
+      clearTimeout(this.resumeWatchdogTimer);
+      this.resumeWatchdogTimer = null;
+    }
   }
 
   private clearTimers() {
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
+    }
+    if (this.clientHeartbeatTimer) {
+      clearInterval(this.clientHeartbeatTimer);
+      this.clientHeartbeatTimer = null;
     }
     if (this.watchdogTimer) {
       clearInterval(this.watchdogTimer);
@@ -253,6 +307,7 @@ export class MultiplayerSessionManager {
       clearTimeout(this.autoJoinTimer);
       this.autoJoinTimer = null;
     }
+    this.clearJoinTimers();
   }
 
   private clearRoomListeners() {
@@ -333,6 +388,8 @@ export class MultiplayerSessionManager {
         const leftClientId = this.peerToClientId.get(peerId);
         this.peerToClientId.delete(peerId);
         if (!leftClientId) return;
+        // Ignore stale disconnect events from an older peerId after the client reconnected
+        if (this.clientIdToPeer.get(leftClientId) !== peerId) return;
         this.clientIdToPeer.delete(leftClientId);
         this.handlePeerDisconnected(leftClientId);
       })
@@ -388,6 +445,16 @@ export class MultiplayerSessionManager {
         void this.attemptHostMigration('timeout');
       }
     }, Math.min(1000, Math.floor(this.hostTimeoutMs / 3)));
+    this.clientHeartbeatTimer = setInterval(() => {
+      const state = this.store.getState();
+      if (state.role !== 'client' || !this.room || !state.snapshot) return;
+      void this.room.send('hb', {
+        senderClientId: this.getClientId(),
+        hostClientId: state.hostClientId || state.snapshot.hostClientId,
+        version: state.snapshot.version,
+        sentAt: Date.now(),
+      } satisfies HeartbeatMessage);
+    }, 4000);
   }
 
   private checkStaleParticipants() {
@@ -547,7 +614,7 @@ export class MultiplayerSessionManager {
         triggerHaptic('warning');
 
         if (migrated.phase === GamePhase.SETUP) {
-          void this.nearby.startAdvertising(() => this.getCurrentBeacon());
+          this.startHostMesh();
         }
         return true;
       } finally {
@@ -566,7 +633,12 @@ export class MultiplayerSessionManager {
     if (!state.snapshot) return;
     const myClientId = this.getClientId();
 
-    if (claim.newHostClientId === myClientId) return;
+    if (claim.newHostClientId === myClientId) {
+      if (state.role !== 'host') {
+        void this.attemptHostMigration('disconnect');
+      }
+      return;
+    }
     if (claim.version <= state.snapshot.version && state.role === 'host') return;
 
     const newHost = state.snapshot.participants.find((p) => p.clientId === claim.newHostClientId);
@@ -679,15 +751,22 @@ export class MultiplayerSessionManager {
       return;
     }
 
-    // Mark sender alive
+    // Mark sender alive on any command and broadcast recovery if previously marked offline
     const pIdx = state.snapshot.participants.findIndex((p) => p.clientId === senderClientId);
-    if (pIdx !== -1 && !state.snapshot.participants[pIdx].connected) {
+    if (pIdx !== -1) {
+      const current = state.snapshot.participants[pIdx];
+      const wasOffline = !current.connected;
+      const now = Date.now();
       const participants = [...state.snapshot.participants];
-      participants[pIdx] = { ...participants[pIdx], connected: true, lastSeenAt: Date.now() };
-      this.store.getState().setSessionState({
-        snapshot: { ...state.snapshot, participants },
-        participants,
-      });
+      participants[pIdx] = { ...current, connected: true, lastSeenAt: now };
+      if (wasOffline) {
+        this.broadcastSnapshot({ ...state.snapshot, participants, updatedAt: now });
+      } else {
+        this.store.getState().setSessionState({
+          snapshot: { ...state.snapshot, participants },
+          participants,
+        });
+      }
     }
 
     void this.hostCommandExecutor?.(command, senderClientId);
@@ -822,7 +901,11 @@ export class MultiplayerSessionManager {
       return;
     }
 
-    const currentVersion = state.snapshot?.version ?? 0;
+    if (state.roomCode && incoming.roomCode !== state.roomCode) return;
+
+    const sameRoomSnap =
+      state.snapshot && state.snapshot.roomCode === incoming.roomCode ? state.snapshot : null;
+    const currentVersion = sameRoomSnap?.version ?? 0;
     if (incoming.version < currentVersion) return;
 
     // If old host wakes up later and receives a newer snapshot with a different host, become client
@@ -830,11 +913,34 @@ export class MultiplayerSessionManager {
       this.stepDownToClient(incoming.hostClientId);
     }
 
+    const promotedByIncoming = state.role === 'client' && incoming.hostClientId === myClientId;
     const me = incoming.participants.find((p) => p.clientId === myClientId);
+    const isRegisteredOrHost = Boolean(me) || state.role === 'host' || promotedByIncoming;
     this.lastHostHeartbeatAt = Date.now();
+    if (isRegisteredOrHost) {
+      this.clearJoinTimers();
+    } else if (state.role === 'client' && Date.now() - this.lastPreJoinResendAt >= 400) {
+      this.lastPreJoinResendAt = Date.now();
+      this.sendJoinRequest();
+    }
+
+    if (!this.disablePersistence) {
+      if (isRegisteredOrHost && incoming.phase !== GamePhase.SETUP) {
+        saveSessionTicket({
+          roomCode: incoming.roomCode,
+          roomSecret: state.roomSecret ?? undefined,
+          role: promotedByIncoming ? 'host' : state.role === 'host' ? 'host' : 'client',
+          clientId: myClientId,
+          savedAt: Date.now(),
+        });
+      } else if (incoming.phase === GamePhase.SETUP) {
+        clearSessionTicket();
+      }
+    }
 
     this.store.getState().setSessionState({
-      status: 'connected',
+      role: promotedByIncoming ? 'host' : state.role,
+      status: isRegisteredOrHost ? 'connected' : 'connecting',
       roomCode: incoming.roomCode,
       hostClientId: incoming.hostClientId,
       locked: incoming.locked,
@@ -844,19 +950,33 @@ export class MultiplayerSessionManager {
       error: null,
     });
 
-    if (state.role === 'client') {
+    if (promotedByIncoming) {
+      this.startHostLoops();
+      if (incoming.phase === GamePhase.SETUP) {
+        this.startHostMesh();
+      }
+      this.showSystemNotice(`${me?.name || 'Jij'} bent nu Host`);
+    } else if (state.role === 'client') {
       this.nearby.stop().catch(() => undefined);
     }
 
+    const isInitialRoomSync = !sameRoomSnap;
     if (incoming.recentSipEvents.length > 0) {
-      this.processSipEvents(incoming.recentSipEvents, me?.playerId ?? state.localPlayerId);
+      if (isInitialRoomSync) {
+        for (const ev of incoming.recentSipEvents) {
+          this.seenSipEventIds.add(ev.id);
+        }
+      } else {
+        this.processSipEvents(incoming.recentSipEvents, me?.playerId ?? state.localPlayerId);
+      }
     }
 
-    this.onSnapshotApplied?.(incoming, 'remote');
+    this.onSnapshotApplied?.(incoming, promotedByIncoming ? 'migration' : 'remote');
   }
 
   public processSipEvents(events: SipAnnouncementEvent[], overrideLocalPlayerId?: string | null) {
     const localPlayerId = overrideLocalPlayerId ?? this.store.getState().localPlayerId;
+    const now = Date.now();
 
     for (const event of events) {
       if (this.seenSipEventIds.has(event.id)) continue;
@@ -865,6 +985,7 @@ export class MultiplayerSessionManager {
         const oldest = this.seenSipEventIds.values().next().value;
         if (oldest) this.seenSipEventIds.delete(oldest);
       }
+      if (now - event.createdAt > SIP_EVENT_FRESH_MS) continue;
 
       // Announce to everyone
       if (this.sipToastTimer) clearTimeout(this.sipToastTimer);
@@ -896,8 +1017,140 @@ export class MultiplayerSessionManager {
     this.store.getState().setSessionState({ activeSipAlert: null });
   }
 
-  public async hostRoom(initialSettings?: Partial<SyncedGameSettings>, profileOverride?: Partial<PlayerProfile>) {
-    await this.leaveRoom({ preserveProfile: true });
+  private startHostMesh(promoteExisting = false) {
+    const onBeacons = (beacons: LobbyBeacon[]) => {
+      this.store.getState().setSessionState({ nearbyLobbies: beacons });
+      this.maybeMergeIntoBetterLobby(beacons);
+    };
+    void (promoteExisting
+      ? this.nearby.promoteToMesh(() => this.getCurrentBeacon(), onBeacons)
+      : this.nearby.startMesh(() => this.getCurrentBeacon(), onBeacons));
+  }
+
+  private pruneIgnoredMergeRooms(now: number) {
+    for (const [code, expiresAt] of this.ignoredMergeRooms.entries()) {
+      if (expiresAt <= now) this.ignoredMergeRooms.delete(code);
+    }
+  }
+
+  private maybeMergeIntoBetterLobby(beacons: LobbyBeacon[]) {
+    if (this.isMergingRoom || this.isLeaving) return;
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.snapshot || state.locked) return;
+    if (state.snapshot.phase !== GamePhase.SETUP) return;
+    // Only dissolve & merge automatically when alone in this room so no joined friends are orphaned
+    if (state.snapshot.players.length > 1) return;
+
+    const myBeacon = this.getCurrentBeacon();
+    if (!myBeacon) return;
+
+    const now = Date.now();
+    this.pruneIgnoredMergeRooms(now);
+
+    const candidates = beacons
+      .filter(
+        (b) =>
+          (this.ignoredMergeRooms.get(b.roomCode) ?? 0) <= now &&
+          shouldYieldToOtherLobby(myBeacon, b)
+      )
+      .sort((a, b) => {
+        if (b.playerCount !== a.playerCount) return b.playerCount - a.playerCount;
+        if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+        return a.hostClientId.localeCompare(b.hostClientId);
+      });
+
+    if (candidates.length === 0) return;
+
+    const winner = candidates[0];
+    this.isMergingRoom = true;
+    void this.joinRoom(winner.roomCode, winner.roomSecret, undefined, {
+      timeoutMs: 4500,
+      fallbackToHostOnTimeout: true,
+      initialSettings: state.snapshot.settings,
+    }).finally(() => {
+      this.isMergingRoom = false;
+    });
+  }
+
+  /**
+   * Effortless dynamic multiplayer entry:
+   * Scans the shared nearby Wi-Fi/geo bucket briefly. If an open room already exists,
+   * joins it automatically. Otherwise automatically creates a room AND runs mesh
+   * discovery so simultaneous creators merge into ONE shared table automatically.
+   */
+  public async enterNearbyMultiplayer(
+    initialSettings?: Partial<SyncedGameSettings>,
+    profileOverride?: Partial<PlayerProfile>,
+    options: { scanWindowMs?: number } = {}
+  ) {
+    if (this.store.getState().role !== 'idle') return;
+
+    if (profileOverride) {
+      this.store.getState().setProfile(profileOverride);
+    }
+
+    const scanWindowMs = options.scanWindowMs ?? 1000;
+    this.isLeaving = false;
+    this.store.getState().setSessionState({
+      status: 'scanning',
+      error: null,
+    });
+
+    let foundBeacon: LobbyBeacon | null = null;
+    let resolveEarly: ((beacon: LobbyBeacon | null) => void) | null = null;
+
+    await this.nearby.startScanning((beacons) => {
+      this.store.getState().setSessionState({ nearbyLobbies: beacons });
+      const now = Date.now();
+      this.pruneIgnoredMergeRooms(now);
+      const open = beacons.filter(
+        (b) =>
+          !b.locked &&
+          !b.started &&
+          b.playerCount < b.maxPlayers &&
+          (this.ignoredMergeRooms.get(b.roomCode) ?? 0) <= now
+      );
+      if (open.length > 0 && !foundBeacon) {
+        foundBeacon = open[0];
+        resolveEarly?.(open[0]);
+      }
+    });
+
+    if (!foundBeacon && !this.isLeaving && this.store.getState().role === 'idle') {
+      foundBeacon = await new Promise<LobbyBeacon | null>((resolve) => {
+        const timer = setTimeout(() => {
+          resolveEarly = null;
+          resolve(null);
+        }, scanWindowMs);
+        resolveEarly = (beacon) => {
+          clearTimeout(timer);
+          resolveEarly = null;
+          resolve(beacon);
+        };
+      });
+    }
+
+    if (this.isLeaving || this.store.getState().role !== 'idle') return;
+
+    if (foundBeacon) {
+      await this.joinRoom(foundBeacon.roomCode, foundBeacon.roomSecret, undefined, {
+        timeoutMs: 4500,
+        fallbackToHostOnTimeout: true,
+        initialSettings,
+      });
+    } else {
+      await this.hostRoom(initialSettings, undefined, { keepNearbyScan: true });
+    }
+  }
+
+  public async hostRoom(
+    initialSettings?: Partial<SyncedGameSettings>,
+    profileOverride?: Partial<PlayerProfile>,
+    options?: { keepNearbyScan?: boolean }
+  ) {
+    if (!options?.keepNearbyScan || this.room !== null || this.store.getState().role !== 'idle') {
+      await this.leaveRoom({ preserveProfile: true });
+    }
     this.isLeaving = false;
 
     if (profileOverride) {
@@ -909,6 +1162,7 @@ export class MultiplayerSessionManager {
     const roomCode = generateRoomCode();
     const roomSecret = generateRoomSecret();
     const now = Date.now();
+    this.roomCreatedAt = now;
     const hostPlayerId = `mp_${clientId}`;
 
     const hostParticipant: RoomParticipant = {
@@ -948,28 +1202,33 @@ export class MultiplayerSessionManager {
 
     this.room = room;
     this.bindRoomChannels(room);
-    this.store.getState().setSessionState({ status: 'connected' });
+    const brokersUp = this.transport.getConnectedCount ? this.transport.getConnectedCount() : 1;
+    this.store.getState().setSessionState({
+      status: brokersUp > 0 ? 'connected' : 'connecting',
+      brokerCount: brokersUp,
+      error: brokersUp > 0 ? null : 'Geen verbinding met multiplayer-server.',
+    });
 
+    // Do NOT persist SETUP lobby tickets — only active games are persisted on phase change
     if (!this.disablePersistence) {
-      saveSessionTicket({
-        roomCode,
-        roomSecret,
-        role: 'host',
-        clientId,
-        savedAt: Date.now(),
-      });
+      clearSessionTicket();
     }
 
     this.startHostLoops();
     this.onSnapshotApplied?.(snapshot, 'roster');
-    void this.nearby.startAdvertising(() => this.getCurrentBeacon());
+    this.startHostMesh(Boolean(options?.keepNearbyScan));
     return roomCode;
   }
 
   public async joinRoom(
     rawRoomCode: string,
     roomSecret?: string,
-    profileOverride?: Partial<PlayerProfile>
+    profileOverride?: Partial<PlayerProfile>,
+    options?: {
+      timeoutMs?: number;
+      fallbackToHostOnTimeout?: boolean;
+      initialSettings?: Partial<SyncedGameSettings>;
+    }
   ) {
     const roomCode = normalizeRoomCode(rawRoomCode);
     if (roomCode.length < 4) {
@@ -980,6 +1239,7 @@ export class MultiplayerSessionManager {
     await this.leaveRoom({ preserveProfile: true });
     this.isLeaving = false;
     this.joinAttemptSecret = roomSecret;
+    this.lastPreJoinResendAt = 0;
 
     if (profileOverride) {
       this.store.getState().setProfile(profileOverride);
@@ -991,6 +1251,11 @@ export class MultiplayerSessionManager {
       status: 'connecting',
       roomCode,
       roomSecret: roomSecret ?? null,
+      hostClientId: null,
+      locked: false,
+      localPlayerId: null,
+      participants: [],
+      snapshot: null,
       error: null,
       hostTakeoverActive: false,
     });
@@ -1004,19 +1269,43 @@ export class MultiplayerSessionManager {
     this.room = room;
     this.bindRoomChannels(room);
 
-    if (!this.disablePersistence) {
-      saveSessionTicket({
-        roomCode,
-        roomSecret,
-        role: 'client',
-        clientId,
-        savedAt: Date.now(),
-      });
-    }
+    const isRegistered = () => {
+      const s = this.store.getState();
+      return Boolean(
+        s.snapshot &&
+          s.snapshot.roomCode === roomCode &&
+          s.snapshot.participants.some((p) => p.clientId === clientId)
+      );
+    };
 
     this.startClientWatchdog();
-    // Send join request immediately to any already-connected peer
+    // Send join request immediately and retry until an authoritative snapshot includes this client
     this.sendJoinRequest();
+    this.joinRetryTimer = setInterval(() => {
+      if (this.store.getState().role !== 'client' || isRegistered()) {
+        this.clearJoinTimers();
+        return;
+      }
+      this.sendJoinRequest();
+    }, 1000);
+    this.joinTimeoutTimer = setTimeout(() => {
+      if (this.store.getState().role === 'client' && !isRegistered()) {
+        this.clearJoinTimers();
+        if (options?.fallbackToHostOnTimeout) {
+          this.ignoredMergeRooms.set(roomCode, Date.now() + 15000);
+          void this.hostRoom(options.initialSettings);
+        } else {
+          const brokersUp = this.transport.getConnectedCount ? this.transport.getConnectedCount() : 1;
+          this.store.getState().setSessionState({
+            status: 'error',
+            error:
+              brokersUp === 0
+                ? 'Geen verbinding met multiplayer-server.'
+                : 'Kamer niet gevonden of niet bereikbaar.',
+          });
+        }
+      }
+    }, options?.timeoutMs ?? 12000);
   }
 
   public async startNearbyScan(options: { autoJoin?: boolean } = {}) {
@@ -1068,6 +1357,35 @@ export class MultiplayerSessionManager {
     await this.nearby.stop();
   }
 
+  /**
+   * Passive background sniffing on the setup screen while not in a room. Detects other idle
+   * phones (presence) and open nearby lobbies so the UI can suggest connecting.
+   */
+  public async startBackgroundSniff(fallbackName?: string) {
+    if (this.store.getState().role !== 'idle') return;
+    if (this.nearby.getMode() === 'presence') return;
+    await this.nearby.startPresence(
+      () => {
+        const st = this.store.getState();
+        if (st.role !== 'idle') return null;
+        return {
+          clientId: this.getClientId(),
+          name: ((st.profile.name || fallbackName || '').trim() || 'Speler').slice(0, 12),
+        };
+      },
+      (nearbyDevices) => this.store.getState().setSessionState({ nearbyDevices }),
+      (beacons) => this.store.getState().setSessionState({ nearbyLobbies: beacons })
+    );
+  }
+
+  public async stopBackgroundSniff() {
+    if (this.nearby.getMode() !== 'presence') return;
+    await this.nearby.stop();
+    if (this.store.getState().role === 'idle') {
+      this.store.getState().setSessionState({ nearbyDevices: [] });
+    }
+  }
+
   public broadcastSnapshot(
     nextSnapshot: SyncedGameSnapshot,
     options?: { sipEvents?: SipAnnouncementEvent[] }
@@ -1075,9 +1393,13 @@ export class MultiplayerSessionManager {
     const state = this.store.getState();
     if (state.role !== 'host') return null;
 
+    const now = Date.now();
+    const freshExisting = (nextSnapshot.recentSipEvents || []).filter(
+      (ev) => now - ev.createdAt <= SIP_EVENT_RETENTION_MS
+    );
     const mergedSipEvents = options?.sipEvents
-      ? [...(nextSnapshot.recentSipEvents || []), ...options.sipEvents].slice(-12)
-      : nextSnapshot.recentSipEvents;
+      ? [...freshExisting, ...options.sipEvents].slice(-12)
+      : freshExisting;
 
     const versioned: SyncedGameSnapshot = {
       ...nextSnapshot,
@@ -1099,6 +1421,20 @@ export class MultiplayerSessionManager {
 
     if (this.room) {
       void this.room.send('state', versioned);
+    }
+
+    if (!this.disablePersistence) {
+      if (versioned.phase !== GamePhase.SETUP) {
+        saveSessionTicket({
+          roomCode: versioned.roomCode,
+          roomSecret: state.roomSecret ?? undefined,
+          role: 'host',
+          clientId: this.getClientId(),
+          savedAt: Date.now(),
+        });
+      } else {
+        clearSessionTicket();
+      }
     }
 
     if (versioned.phase === GamePhase.SETUP) {
@@ -1278,13 +1614,20 @@ export class MultiplayerSessionManager {
     if (this.disablePersistence) return false;
     const ticket = loadSessionTicket();
     if (!ticket) return false;
-    // Rejoin as client first so if another peer became host while we slept, we sync their newer state!
-    // If nobody responds, we stay in room waiting for reconnect.
+    // Rejoin as client first; if nobody responds within 4s, clear the dead ticket cleanly
+    // so the user is never trapped in `connecting` on reload.
     await this.joinRoom(ticket.roomCode, ticket.roomSecret, { clientId: ticket.clientId });
+    this.resumeWatchdogTimer = setTimeout(() => {
+      if (this.store.getState().role === 'client' && !this.store.getState().snapshot) {
+        clearSessionTicket();
+        void this.leaveRoom();
+      }
+    }, 4000);
     return true;
   }
 
   public handleWakeOrOnline() {
+    clearNetworkKeyCache();
     const state = this.store.getState();
     if (state.role === 'client' && this.room) {
       this.sendJoinRequest();
@@ -1298,7 +1641,32 @@ export class MultiplayerSessionManager {
     this.isLeaving = true;
     const state = this.store.getState();
 
-    if (this.room && state.role === 'client') {
+    if (this.room && state.role === 'host' && !options?.preserveProfile && state.snapshot) {
+      const myClientId = this.getClientId();
+      const nextHost = electNextHost(state.snapshot.participants, new Set([myClientId]));
+      if (nextHost) {
+        const now = Date.now();
+        let migrated = applyHostMigrationToSnapshot(state.snapshot, nextHost.clientId, now);
+        if (migrated.phase === GamePhase.SETUP) {
+          const leavingParticipant = migrated.participants.find((p) => p.clientId === myClientId);
+          migrated = {
+            ...migrated,
+            participants: migrated.participants.filter((p) => p.clientId !== myClientId),
+            players: leavingParticipant
+              ? migrated.players.filter((pl) => pl.id !== leavingParticipant.playerId)
+              : migrated.players,
+          };
+        }
+        const claim: HostMigrationClaim = {
+          newHostClientId: nextHost.clientId,
+          oldHostClientId: myClientId,
+          version: migrated.version,
+          claimedAt: now,
+        };
+        await this.room.send('migrate', claim);
+        await this.room.send('state', migrated);
+      }
+    } else if (this.room && state.role === 'client') {
       const envelope: CommandEnvelope = {
         id: `cmd_${Date.now()}_leave`,
         senderClientId: this.getClientId(),

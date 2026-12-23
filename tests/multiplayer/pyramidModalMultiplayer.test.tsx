@@ -56,4 +56,49 @@ describe('PyramidMatchModal multiplayer options', () => {
 
     expect(container.querySelector('[data-target-player-id="p2"]')).toBeNull();
   });
+
+  it('does not auto-dismiss a second match modal after previous isClosing transition and respects canDismiss=false', () => {
+    vi.useFakeTimers();
+    try {
+      const onDismiss = vi.fn();
+      const firstProps = {
+        pendingMatches,
+        players,
+        cardStyle: CardStyle.MODERN,
+        theme: UITheme.CLASSIC,
+        onResolveMatch: vi.fn(),
+        onDismiss,
+        t: (k: string) => k,
+        getSipsText: (n: number) => `${n} slokken`,
+        alwaysShowTargets: true,
+        requireTargetSelection: true,
+        canDismiss: false,
+      };
+
+      const { rerender, container } = render(<PyramidMatchModal {...firstProps} isClosing={false} />);
+      // X button hidden when canDismiss=false
+      expect(container.querySelector('button svg.lucide-x')).toBeNull();
+
+      // Close first modal then open a second card
+      rerender(<PyramidMatchModal {...firstProps} isClosing={true} />);
+      vi.advanceTimersByTime(130);
+      const secondMatch = {
+        card: { id: 'c2', suit: Suit.SPADES, rank: Rank.KING },
+        sips: 3,
+        matches: [{ player: players[0], count: 1, initialCount: 1 }],
+      };
+      rerender(<PyramidMatchModal {...firstProps} pendingMatches={secondMatch} isClosing={false} />);
+
+      // Even after 600ms, no stale timer from the previous close should fire onDismiss
+      vi.advanceTimersByTime(600);
+      expect(onDismiss).not.toHaveBeenCalled();
+
+      // Backdrop click must not dismiss when canDismiss=false / requireTargetSelection=true
+      const backdrop = container.querySelector('.fixed.inset-0.z-50') as HTMLElement;
+      fireEvent.click(backdrop);
+      expect(onDismiss).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

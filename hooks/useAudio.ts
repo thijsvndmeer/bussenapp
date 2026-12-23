@@ -71,8 +71,12 @@ export const useAudio = () => {
   }, []);
 
   useEffect(() => {
-    const unlock = () => ensureAudioContext();
-    window.addEventListener('pointerdown', unlock, { once: true });
+    const unlock = () => {
+      if (!audioCtxRef.current || audioCtxRef.current.state === 'suspended') {
+        ensureAudioContext();
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
     return () => window.removeEventListener('pointerdown', unlock);
   }, [ensureAudioContext]);
 

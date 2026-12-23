@@ -554,7 +554,32 @@ export const dictionaries: Record<Language, Record<string, string>> = {
         "Deze lobby is vergrendeld.": "This lobby is locked.",
         "Deze lobby is vol.": "This lobby is full.",
         "Ongeldige uitnodiging.": "Invalid invite.",
-        "Ongeldige kamercode.": "Invalid room code."
+        "Ongeldige kamercode.": "Invalid room code.",
+        "Automatisch verbinden...": "Connecting automatically...",
+        "Zoeken naar tafel in de buurt...": "Looking for a nearby table...",
+        "Maakt automatisch verbinding of opent direct een tafel.": "Automatically joins or opens a table.",
+        "Direct eigen tafel maken": "Create a table now",
+        "Open Multiplayer op een andere telefoon om samen te spelen": "Open Multiplayer on another phone to play together",
+        "Code / Andere tafel / 4G": "Code / Other table / 4G",
+        "Nieuwe aparte tafel": "New separate table",
+        "Kamer niet gevonden of niet bereikbaar.": "Room not found or unreachable.",
+        "Opnieuw proberen": "Retry",
+        "Geen verbinding met multiplayer-server.": "Could not connect to multiplayer server.",
+        "Server verbinden...": "Connecting to server...",
+        "Andere tafel in de buurt": "Another table nearby",
+        "START MULTIPLAYER": "START MULTIPLAYER",
+        "Jij": "You",
+        "Host": "Host",
+        "Verlaten": "Leave",
+        "Online Multiplayer": "Online Multiplayer",
+        "Speel met iedereen op zijn eigen telefoon. Telefoons in de buurt worden automatisch gevonden.": "Everyone plays on their own phone. Nearby phones are found automatically.",
+        "Tafel openen": "Open table",
+        "Multiplayer starten": "Start multiplayer",
+        "heeft een tafel in de buurt": "has a table nearby",
+        "speelt ook Bussen in de buurt": "is also playing Bussen nearby",
+        "Samen spelen op eigen telefoon?": "Play together on your own phones?",
+        "Niet nu": "Not now",
+        "Verbinden": "Connect"
     }
 };
 

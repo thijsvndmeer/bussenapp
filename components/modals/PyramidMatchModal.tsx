@@ -26,6 +26,7 @@ export interface PyramidMatchModalProps {
   calmAccentColor?: string;
   alwaysShowTargets?: boolean;
   requireTargetSelection?: boolean;
+  canDismiss?: boolean;
 }
 
 export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
@@ -41,6 +42,7 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
   calmAccentColor,
   alwaysShowTargets = false,
   requireTargetSelection = false,
+  canDismiss = true,
 }) => {
   const [draggedPlayerId, setDraggedPlayerId] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -129,14 +131,6 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
   }, []);
 
   useEffect(() => {
-    if (isClosing) {
-      setTimeout(() => {
-        onDismiss();
-      }, 500);
-    }
-  }, [isClosing]);
-
-  useEffect(() => {
     mountTimeRef.current = Date.now();
     cancelSelfHold();
     setDraggedPlayerId(null);
@@ -147,6 +141,7 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
   }, [pendingMatches?.card?.id]);
 
   const safeDismiss = () => {
+    if (!canDismiss || requireTargetSelection) return;
     if (Date.now() - mountTimeRef.current < 400) return;
     onDismiss();
   };
@@ -691,12 +686,14 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
           onClick={(e) => e.stopPropagation()}
         >
           <div className="w-full">
-            <button
-              onClick={onDismiss}
-              className={`absolute top-4 right-4 p-2 z-10 cursor-pointer ${getCloseButtonClasses()}`}
-            >
-              <X size={16} />
-            </button>
+            {canDismiss && (
+              <button
+                onClick={onDismiss}
+                className={`absolute top-4 right-4 p-2 z-10 cursor-pointer ${getCloseButtonClasses()}`}
+              >
+                <X size={16} />
+              </button>
+            )}
 
             <div className={`pt-6 pb-4 px-6 text-center ${getHeaderDividerClasses()}`}>
               {renderTitle()}

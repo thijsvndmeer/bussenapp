@@ -4,6 +4,7 @@ import {
   LobbyBeacon,
   MultiplayerRole,
   NearbyStatus,
+  NearbyPresence,
   PersistedSessionTicket,
   PlayerProfile,
   RoomParticipant,
@@ -14,7 +15,7 @@ import {
 } from './types';
 
 export const MP_PROFILE_STORAGE_KEY = 'bus-mp-profile-v1';
-export const MP_SESSION_STORAGE_KEY = 'bus-mp-session-v1';
+export const MP_SESSION_STORAGE_KEY = 'bus-mp-session-v2';
 
 const loadProfile = (): PlayerProfile => {
   if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
@@ -88,6 +89,7 @@ export const clearSessionTicket = () => {
 export interface MultiplayerStoreState {
   role: MultiplayerRole;
   status: ConnectionStatus;
+  brokerCount: number;
   roomCode: string | null;
   roomSecret: string | null;
   hostClientId: string | null;
@@ -96,6 +98,7 @@ export interface MultiplayerStoreState {
   localPlayerId: string | null;
   participants: RoomParticipant[];
   nearbyLobbies: LobbyBeacon[];
+  nearbyDevices: NearbyPresence[];
   nearbyStatus: NearbyStatus;
   hostTakeoverActive: boolean;
   activeSipAlert: SipAnnouncementEvent | null;
@@ -120,6 +123,7 @@ const initialNearbyStatus: NearbyStatus = {
 export const useMultiplayerStore = create<MultiplayerStoreState>((set) => ({
   role: 'idle',
   status: 'idle',
+  brokerCount: 0,
   roomCode: null,
   roomSecret: null,
   hostClientId: null,
@@ -128,6 +132,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set) => ({
   localPlayerId: null,
   participants: [],
   nearbyLobbies: [],
+  nearbyDevices: [],
   nearbyStatus: initialNearbyStatus,
   hostTakeoverActive: false,
   activeSipAlert: null,
@@ -160,6 +165,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set) => ({
       localPlayerId: null,
       participants: [],
       nearbyLobbies: [],
+      nearbyDevices: [],
       nearbyStatus: initialNearbyStatus,
       hostTakeoverActive: false,
       activeSipAlert: null,
