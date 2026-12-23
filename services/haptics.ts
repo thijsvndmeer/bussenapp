@@ -9,7 +9,9 @@ export type HapticType =
   | 'success'
   | 'warning'
   | 'error'
-  | 'majorLoss';
+  | 'majorLoss'
+  | 'turnAlert'
+  | 'sipAlert';
 
 const HAPTIC_DEDUPLICATION_WINDOW_MS = 150;
 const HAPTIC_TICK_DEDUPLICATION_WINDOW_MS = 35;
@@ -26,6 +28,21 @@ const webVibrationPatterns: Record<HapticType, VibratePattern> = {
   warning: [50, 30, 50],
   error: [90, 40, 90],
   majorLoss: [200, 150, 200, 150, 300],
+  turnAlert: [30, 50, 30],
+  sipAlert: [200, 90, 240, 90, 360],
+};
+
+const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+const buildSipAlertPattern = (sips: number): number[] => {
+  const pulses = Math.min(Math.max(Math.round(sips || 1), 1), 4);
+  const pattern: number[] = [];
+  for (let i = 0; i < pulses; i++) {
+    pattern.push(220);
+    pattern.push(100);
+  }
+  pattern.push(380);
+  return pattern;
 };
 
 const triggerNativeHaptic = async (type: HapticType) => {
@@ -69,7 +86,24 @@ const triggerNativeHaptic = async (type: HapticType) => {
     case 'majorLoss':
       await Haptics.vibrate({ duration: 650 });
       break;
+    case 'turnAlert':
+      await Haptics.impact({ style: ImpactStyle.Medium });
+      await sleepMs(80);
+      await Haptics.impact({ style: ImpactStyle.Light });
+      break;
+    case 'sipAlert':
+      await triggerNativeSipAlert(1);
+      break;
   }
+};
+
+const triggerNativeSipAlert = async (sips: number) => {
+  const pulses = Math.min(Math.max(Math.round(sips || 1), 1), 4);
+  for (let i = 0; i < pulses; i++) {
+    await Haptics.vibrate({ duration: 240 });
+    await sleepMs(120);
+  }
+  await Haptics.vibrate({ duration: 380 });
 };
 
 const triggerWebVibration = (type: HapticType) => {
@@ -98,3 +132,19 @@ export const triggerHaptic = async (type: HapticType) => {
     triggerWebVibration(type);
   }
 };
+
+/**
+ * Prominent multi-pulse vibration used when a player receives sips in multiplayer.
+ * Fires `min(max(sips, 1), 4)` strong pulses plus a final long buzz.
+ */
+export const triggerSipAlertHaptic = async (sips: number) => {
+  try {
+    await triggerNativeSipAlert(sips);
+  } catch {
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      navigator.vibrate(buildSipAlertPattern(sips));
+    }
+  }
+};
+
+export const _buildSipAlertPattern = buildSipAlertPattern;

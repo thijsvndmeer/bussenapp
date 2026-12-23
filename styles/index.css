@@ -1022,5 +1022,15 @@ input[type="range"].custom-slider-invisible {
   transform: scale(1.2);
 }
 
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+
 
 

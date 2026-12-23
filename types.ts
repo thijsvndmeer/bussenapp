@@ -46,6 +46,8 @@ export interface Player {
   image?: string; // Base64 image string
   avatarColor?: string; // Accent color for default avatar
   isDev?: boolean; // Developer mode enabled for this player
+  ownerClientId?: string; // Multiplayer client ID controlling this player
+  isGuest?: boolean; // Local guest managed by the room host
 }
 
 export enum GamePhase {

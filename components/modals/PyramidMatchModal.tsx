@@ -24,6 +24,8 @@ export interface PyramidMatchModalProps {
   getSipsText: (sips: number) => string;
   theme?: UITheme;
   calmAccentColor?: string;
+  alwaysShowTargets?: boolean;
+  requireTargetSelection?: boolean;
 }
 
 export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
@@ -37,6 +39,8 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
   getSipsText,
   theme = UITheme.CLASSIC,
   calmAccentColor,
+  alwaysShowTargets = false,
+  requireTargetSelection = false,
 }) => {
   const [draggedPlayerId, setDraggedPlayerId] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -284,7 +288,11 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
             }
           }
         } else {
-          onResolveMatch(playerId);
+          if (requireTargetSelection) {
+            triggerHaptic('tick');
+          } else {
+            onResolveMatch(playerId);
+          }
         }
       }
 
@@ -322,7 +330,7 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
 
   const potentialTargets = players.filter((p) => !p.isEliminated);
   const isDraggingActive = !!draggedPlayerId;
-  const showTargets = isDraggingActive;
+  const showTargets = isDraggingActive || alwaysShowTargets;
   const draggingPlayer = draggedPlayerId ? players.find((p) => p.id === draggedPlayerId) : null;
 
   const getBackdropClasses = () => {
@@ -805,6 +813,11 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
                     <div
                       key={p.id}
                       data-target-player-id={p.id}
+                      onClick={() => {
+                        if (!isDraggingActive && alwaysShowTargets && pendingMatches.matches.length === 1) {
+                          onResolveMatch(pendingMatches.matches[0].player.id, p.id);
+                        }
+                      }}
                       className={`flex flex-col items-center gap-1.5 shrink-0 transition-all duration-200 cursor-pointer relative ${
                         isEffectivelyHovered
                           ? 'scale-125 -translate-y-2 z-10'

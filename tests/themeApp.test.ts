@@ -244,4 +244,29 @@ describe('App Theme Synchronization', () => {
     expect(cssContent).toContain('@keyframes sips-pin-stamp');
     expect(cssContent).toContain('.animate-sips-stamp');
   });
+
+  it('uses standard PlayerAvatar outline without glow on bus exit and upgrades bus coach visuals and entry/exit physics', () => {
+    const appPath = path.resolve(__dirname, '../App.tsx');
+    const appContent = fs.readFileSync(appPath, 'utf-8');
+    const busPath = path.resolve(__dirname, '../components/AnimatedPartyBus.tsx');
+    const busContent = fs.readFileSync(busPath, 'utf-8');
+    const animPath = path.resolve(__dirname, '../styles/animations.css');
+    const animContent = fs.readFileSync(animPath, 'utf-8');
+
+    // BusWinOverlay renders exit PlayerAvatar with standard PlayerAvatar border (no glow override)
+    const winOverlay = appContent.match(/const BusWinOverlay[\s\S]*?\n\};/)?.[0] || '';
+    expect(winOverlay).toContain('glow={false}');
+    expect(winOverlay).not.toContain('showBorder={false}');
+    expect(winOverlay).not.toContain('glow={true}');
+
+    // AnimatedPartyBus renders LED destination matrix, aligned duo windows, and keeps standard avatar border
+    expect(busContent).toContain('{displayDest}');
+    expect(busContent).toContain('w-[67.4%]');
+    expect(busContent).not.toContain('showBorder={!isWinExit}');
+    expect(busContent).toContain('coachHeadlightGlow');
+
+    // Corrected positive nose-dive tilt on forward braking and per-segment easing
+    expect(animContent).toMatch(/@keyframes busWinSuspensionTilt[\s\S]*?rotate\(2\.6deg\)/);
+    expect(animContent).toMatch(/@keyframes busCrashAcross[\s\S]*?rotate\(3\.4deg\)/);
+  });
 });

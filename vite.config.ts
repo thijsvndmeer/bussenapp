@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
       }
     },
     build: {
-      target: 'es2019',
+      target: 'es2020',
       sourcemap: false,
       manifest: true,
       reportCompressedSize: true,

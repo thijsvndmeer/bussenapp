@@ -14,3 +14,5 @@
 -keep class com.google.android.gms.ads.** { *; }
 -keep class com.capacitorcommunity.admob.** { *; }
 -keep class com.capacitor.camera.** { *; }
+-keep class com.android.billingclient.** { *; }
+-keep class com.bussen.app.PlayBillingPlugin { *; }

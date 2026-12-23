@@ -1,0 +1,1346 @@
+import { StoreApi } from 'zustand';
+import { CardStyle, GamePhase, Player, RoundStep } from '../../types';
+import { triggerHaptic, triggerSipAlertHaptic } from '../../services/haptics';
+import { applyHostMigrationToSnapshot, electNextHost } from './hostElection';
+import { NearbyDiscoveryManager, NearbyDiscoveryOptions } from './nearby';
+import { RoomHandle, TransportFactory, createTrysteroTransport } from './transport';
+import {
+  CommandEnvelope,
+  ControlMessage,
+  HOST_HEARTBEAT_INTERVAL_MS,
+  HOST_TIMEOUT_MS,
+  HeartbeatMessage,
+  HostMigrationClaim,
+  LobbyBeacon,
+  MAX_MULTIPLAYER_PLAYERS,
+  MultiplayerCommand,
+  PEER_OFFLINE_TIMEOUT_MS,
+  PlayerProfile,
+  RoomParticipant,
+  SipAnnouncementEvent,
+  SyncedGameSettings,
+  SyncedGameSnapshot,
+  generateClientId,
+  generateRoomCode,
+  generateRoomSecret,
+  normalizeRoomCode,
+  sanitizeAvatarImage,
+} from './types';
+import {
+  MultiplayerStoreState,
+  clearSessionTicket,
+  loadSessionTicket,
+  saveSessionTicket,
+  useMultiplayerStore,
+} from './useMultiplayerStore';
+
+const AVATAR_COLORS = [
+  '#f43f5e',
+  '#3b82f6',
+  '#10b981',
+  '#f59e0b',
+  '#8b5cf6',
+  '#06b6d4',
+  '#ec4899',
+  '#14b8a6',
+];
+
+export type HostCommandExecutor = (
+  command: MultiplayerCommand,
+  senderClientId: string
+) => void | Promise<void>;
+
+export interface SessionManagerOptions {
+  transport?: TransportFactory;
+  store?: StoreApi<MultiplayerStoreState>;
+  nearbyOptions?: NearbyDiscoveryOptions;
+  heartbeatIntervalMs?: number;
+  hostTimeoutMs?: number;
+  peerOfflineTimeoutMs?: number;
+  autoJoinSettleMs?: number;
+  disablePersistence?: boolean;
+  onSipAlertSound?: (event: SipAnnouncementEvent) => void;
+  onSnapshotApplied?: (snapshot: SyncedGameSnapshot, source: 'remote' | 'roster' | 'migration') => void;
+}
+
+export class MultiplayerSessionManager {
+  private transport: TransportFactory;
+  private store: StoreApi<MultiplayerStoreState>;
+  private nearby: NearbyDiscoveryManager;
+  private heartbeatIntervalMs: number;
+  private hostTimeoutMs: number;
+  private peerOfflineTimeoutMs: number;
+  private autoJoinSettleMs: number;
+  private disablePersistence: boolean;
+  private onSipAlertSound?: (event: SipAnnouncementEvent) => void;
+  private onSnapshotApplied?: (snapshot: SyncedGameSnapshot, source: 'remote' | 'roster' | 'migration') => void;
+  private hostCommandExecutor: HostCommandExecutor | null = null;
+
+  private room: RoomHandle | null = null;
+  private unsubscribers: (() => void)[] = [];
+  private peerToClientId = new Map<string, string>();
+  private clientIdToPeer = new Map<string, string>();
+  private seenSipEventIds = new Set<string>();
+  private seenCommandIds = new Set<string>();
+
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private autoJoinTimer: ReturnType<typeof setTimeout> | null = null;
+  private noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  private sipToastTimer: ReturnType<typeof setTimeout> | null = null;
+  private sipAlertTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private lastHostHeartbeatAt = 0;
+  private autoJoinEnabled = false;
+  private isLeaving = false;
+  private migrationInProgress = false;
+  private joinAttemptSecret: string | undefined;
+
+  constructor(options: SessionManagerOptions = {}) {
+    this.transport = options.transport ?? createTrysteroTransport();
+    this.store = options.store ?? useMultiplayerStore;
+    this.nearby = new NearbyDiscoveryManager(this.transport, options.nearbyOptions);
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? HOST_HEARTBEAT_INTERVAL_MS;
+    this.hostTimeoutMs = options.hostTimeoutMs ?? HOST_TIMEOUT_MS;
+    this.peerOfflineTimeoutMs = options.peerOfflineTimeoutMs ?? PEER_OFFLINE_TIMEOUT_MS;
+    this.autoJoinSettleMs = options.autoJoinSettleMs ?? 1200;
+    this.disablePersistence = Boolean(options.disablePersistence);
+    this.onSipAlertSound = options.onSipAlertSound;
+    this.onSnapshotApplied = options.onSnapshotApplied;
+
+    this.nearby.setStatusListener((nearbyStatus) => {
+      this.store.getState().setSessionState({ nearbyStatus });
+    });
+  }
+
+  public setHostCommandExecutor(executor: HostCommandExecutor | null) {
+    this.hostCommandExecutor = executor;
+  }
+
+  public setSnapshotAppliedListener(
+    listener: ((snapshot: SyncedGameSnapshot, source: 'remote' | 'roster' | 'migration') => void) | null
+  ) {
+    this.onSnapshotApplied = listener ?? undefined;
+  }
+
+  public setSipAlertSoundListener(listener: ((event: SipAnnouncementEvent) => void) | null) {
+    this.onSipAlertSound = listener ?? undefined;
+  }
+
+  private getClientId(): string {
+    const profile = this.store.getState().profile;
+    if (profile.clientId) return profile.clientId;
+    const id = generateClientId();
+    this.store.getState().setProfile({ clientId: id });
+    return id;
+  }
+
+  private showSystemNotice(message: string, durationMs: number = 3500) {
+    if (this.noticeTimer) clearTimeout(this.noticeTimer);
+    this.store.getState().setSessionState({ systemNotice: message });
+    this.noticeTimer = setTimeout(() => {
+      this.store.getState().setSessionState({ systemNotice: null });
+    }, durationMs);
+  }
+
+  private roomTopic(code: string): string {
+    return `bussen-v1-room-${normalizeRoomCode(code)}`;
+  }
+
+  private buildInitialSnapshot(
+    roomCode: string,
+    hostParticipant: RoomParticipant,
+    initialSettings?: Partial<SyncedGameSettings>
+  ): SyncedGameSnapshot {
+    const hostPlayer: Player = {
+      id: hostParticipant.playerId,
+      name: hostParticipant.name,
+      hand: [],
+      drinksTaken: 0,
+      drinksDistributed: 0,
+      adtjes: 0,
+      isDealer: false,
+      avatarColor: hostParticipant.avatarColor,
+      image: hostParticipant.image,
+      ownerClientId: hostParticipant.clientId,
+      isGuest: false,
+    };
+
+    return {
+      roomCode,
+      hostClientId: hostParticipant.clientId,
+      version: 1,
+      locked: false,
+      bannedClientIds: [],
+      participants: [hostParticipant],
+      settings: {
+        pyramidRows: initialSettings?.pyramidRows ?? 5,
+        sharedBus: initialSettings?.sharedBus ?? false,
+        busLength: initialSettings?.busLength ?? 5,
+        busDecks: initialSettings?.busDecks ?? 1,
+        doublePyramidCards: initialSettings?.doublePyramidCards ?? false,
+        cardStyle: initialSettings?.cardStyle ?? CardStyle.MODERN,
+      },
+      phase: GamePhase.SETUP,
+      players: [hostPlayer],
+      deck: [],
+      immunePlayerId: null,
+      activePlayerIndex: 0,
+      roundStep: RoundStep.RED_BLACK,
+      feedback: null,
+      lastDrawnCard: null,
+      isDiscoActive: false,
+      showConfetti: false,
+      pyramid: [],
+      revealedPyramidCardIds: [],
+      doubledPyramidCardIds: [],
+      isPyramidDoubleSetup: false,
+      pyramidDoubleSetupRow: 0,
+      isPyramidComplete: false,
+      pendingMatches: null,
+      distributeBanner: null,
+      busPassengerIds: [],
+      busDriverId: null,
+      busCards: [],
+      busDeck: [],
+      extraDecks: [],
+      currentPackCards: [],
+      currentBusIndex: 1,
+      busWrongCardIndex: null,
+      isBusResetting: false,
+      isBusWon: false,
+      busSipsTaken: 0,
+      busAttempts: 1,
+      busDecksUsed: 1,
+      oldCardsInLayoutCount: 0,
+      discardedCardsCount: 0,
+      isSharedBusSelecting: false,
+      busTransition: null,
+      recentSipEvents: [],
+      updatedAt: Date.now(),
+    };
+  }
+
+  private getCurrentBeacon(): LobbyBeacon | null {
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.roomCode || !state.snapshot) return null;
+    if (state.snapshot.phase !== GamePhase.SETUP) return null;
+    const hostParticipant = state.snapshot.participants.find((p) => p.clientId === state.hostClientId);
+    return {
+      roomCode: state.roomCode,
+      roomSecret: state.locked ? undefined : state.roomSecret ?? undefined,
+      hostClientId: state.hostClientId || state.profile.clientId,
+      hostName: hostParticipant?.name || state.profile.name || 'Host',
+      playerCount: state.snapshot.players.length,
+      maxPlayers: MAX_MULTIPLAYER_PLAYERS,
+      locked: state.locked,
+      started: state.snapshot.phase !== GamePhase.SETUP,
+      updatedAt: Date.now(),
+      source: 'wifi',
+    };
+  }
+
+  private clearTimers() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+    if (this.autoJoinTimer) {
+      clearTimeout(this.autoJoinTimer);
+      this.autoJoinTimer = null;
+    }
+  }
+
+  private clearRoomListeners() {
+    this.unsubscribers.forEach((fn) => {
+      try {
+        fn();
+      } catch {
+        // ignore
+      }
+    });
+    this.unsubscribers = [];
+    this.peerToClientId.clear();
+    this.clientIdToPeer.clear();
+  }
+
+  private bindRoomChannels(room: RoomHandle) {
+    this.clearRoomListeners();
+
+    this.unsubscribers.push(
+      room.onMessage('cmd', (payload, peerId) => {
+        const envelope = payload as CommandEnvelope | null;
+        if (!envelope || !envelope.command || !envelope.senderClientId) return;
+        this.peerToClientId.set(peerId, envelope.senderClientId);
+        this.clientIdToPeer.set(envelope.senderClientId, peerId);
+        this.handleIncomingCommand(envelope, peerId);
+      })
+    );
+
+    this.unsubscribers.push(
+      room.onMessage('state', (payload, peerId) => {
+        const incoming = payload as SyncedGameSnapshot | null;
+        if (!incoming || !incoming.roomCode || typeof incoming.version !== 'number') return;
+        this.peerToClientId.set(peerId, incoming.hostClientId);
+        this.clientIdToPeer.set(incoming.hostClientId, peerId);
+        this.handleIncomingSnapshot(incoming);
+      })
+    );
+
+    this.unsubscribers.push(
+      room.onMessage('hb', (payload, peerId) => {
+        const hb = payload as HeartbeatMessage | null;
+        if (!hb || !hb.senderClientId) return;
+        this.peerToClientId.set(peerId, hb.senderClientId);
+        this.clientIdToPeer.set(hb.senderClientId, peerId);
+        this.handleHeartbeat(hb);
+      })
+    );
+
+    this.unsubscribers.push(
+      room.onMessage('migrate', (payload) => {
+        const claim = payload as HostMigrationClaim | null;
+        if (!claim || !claim.newHostClientId) return;
+        this.handleMigrationClaim(claim);
+      })
+    );
+
+    this.unsubscribers.push(
+      room.onMessage('ctrl', (payload, peerId) => {
+        const ctrl = payload as ControlMessage | null;
+        if (!ctrl || !ctrl.type) return;
+        this.handleControlMessage(ctrl, peerId);
+      })
+    );
+
+    this.unsubscribers.push(
+      room.onPeerJoin((peerId) => {
+        const state = this.store.getState();
+        if (state.role === 'host' && state.snapshot) {
+          void room.send('state', state.snapshot, peerId);
+        } else if (state.role === 'client' && state.roomCode) {
+          void this.sendJoinRequest(peerId);
+        }
+      })
+    );
+
+    this.unsubscribers.push(
+      room.onPeerLeave((peerId) => {
+        const leftClientId = this.peerToClientId.get(peerId);
+        this.peerToClientId.delete(peerId);
+        if (!leftClientId) return;
+        this.clientIdToPeer.delete(leftClientId);
+        this.handlePeerDisconnected(leftClientId);
+      })
+    );
+  }
+
+  private sendJoinRequest(targetPeerId?: string) {
+    if (!this.room) return;
+    const state = this.store.getState();
+    const cleanProfile: PlayerProfile = {
+      clientId: this.getClientId(),
+      name: (state.profile.name || '').trim() || 'Player',
+      avatarColor: state.profile.avatarColor,
+      image: sanitizeAvatarImage(state.profile.image),
+    };
+    const envelope: CommandEnvelope = {
+      id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      senderClientId: cleanProfile.clientId,
+      sentAt: Date.now(),
+      command: {
+        type: 'JOIN_REQUEST',
+        profile: cleanProfile,
+        roomSecret: this.joinAttemptSecret ?? state.roomSecret ?? undefined,
+      },
+    };
+    void this.room.send('cmd', envelope, targetPeerId);
+  }
+
+  private startHostLoops() {
+    this.clearTimers();
+    this.heartbeatTimer = setInterval(() => {
+      const state = this.store.getState();
+      if (state.role !== 'host' || !this.room || !state.snapshot) return;
+      const hb: HeartbeatMessage = {
+        senderClientId: this.getClientId(),
+        hostClientId: state.snapshot.hostClientId,
+        version: state.snapshot.version,
+        sentAt: Date.now(),
+      };
+      void this.room.send('hb', hb);
+      this.checkStaleParticipants();
+    }, this.heartbeatIntervalMs);
+  }
+
+  private startClientWatchdog() {
+    this.clearTimers();
+    this.lastHostHeartbeatAt = Date.now();
+    this.watchdogTimer = setInterval(() => {
+      const state = this.store.getState();
+      if (state.role !== 'client' || !state.snapshot) return;
+      const elapsed = Date.now() - this.lastHostHeartbeatAt;
+      if (elapsed > this.hostTimeoutMs) {
+        void this.attemptHostMigration('timeout');
+      }
+    }, Math.min(1000, Math.floor(this.hostTimeoutMs / 3)));
+  }
+
+  private checkStaleParticipants() {
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.snapshot) return;
+    const now = Date.now();
+    const myClientId = this.getClientId();
+    let changed = false;
+
+    const updated = state.snapshot.participants.map((p) => {
+      if (p.isGuest || p.clientId === myClientId) return p;
+      if (p.connected && now - p.lastSeenAt > this.peerOfflineTimeoutMs) {
+        changed = true;
+        return { ...p, connected: false };
+      }
+      return p;
+    });
+
+    if (changed) {
+      this.broadcastSnapshot({
+        ...state.snapshot,
+        participants: updated,
+        updatedAt: now,
+      });
+    }
+  }
+
+  private handleHeartbeat(hb: HeartbeatMessage) {
+    const state = this.store.getState();
+    const now = Date.now();
+
+    if (state.role === 'host' && state.snapshot) {
+      // Update sender's lastSeenAt & connected status
+      const idx = state.snapshot.participants.findIndex((p) => p.clientId === hb.senderClientId);
+      if (idx !== -1) {
+        const current = state.snapshot.participants[idx];
+        const wasOffline = !current.connected;
+        const participants = [...state.snapshot.participants];
+        participants[idx] = { ...current, connected: true, lastSeenAt: now };
+        if (wasOffline) {
+          this.broadcastSnapshot({ ...state.snapshot, participants, updatedAt: now });
+        } else {
+          const nextSnap = { ...state.snapshot, participants };
+          this.store.getState().setSessionState({ snapshot: nextSnap, participants });
+        }
+      }
+      // Check split-brain: if another host claims a higher version, step down cleanly
+      if (hb.hostClientId && hb.hostClientId !== this.getClientId() && hb.version > state.snapshot.version) {
+        this.stepDownToClient(hb.hostClientId);
+      }
+      return;
+    }
+
+    if (state.role === 'client') {
+      if (!state.hostClientId || hb.hostClientId === state.hostClientId || hb.version >= (state.snapshot?.version ?? 0)) {
+        this.lastHostHeartbeatAt = now;
+        if (state.status !== 'connected') {
+          this.store.getState().setSessionState({ status: 'connected' });
+        }
+      }
+      // Send lightweight ping back so host knows this client is alive
+      if (this.room && state.snapshot) {
+        void this.room.send('hb', {
+          senderClientId: this.getClientId(),
+          hostClientId: state.hostClientId || hb.hostClientId,
+          version: state.snapshot.version,
+          sentAt: now,
+        } satisfies HeartbeatMessage);
+      }
+    }
+  }
+
+  private handlePeerDisconnected(leftClientId: string) {
+    const state = this.store.getState();
+    if (!state.snapshot) return;
+
+    if (state.role === 'host') {
+      const idx = state.snapshot.participants.findIndex((p) => p.clientId === leftClientId);
+      if (idx !== -1 && state.snapshot.participants[idx].connected) {
+        const participants = [...state.snapshot.participants];
+        participants[idx] = { ...participants[idx], connected: false };
+        this.broadcastSnapshot({
+          ...state.snapshot,
+          participants,
+          updatedAt: Date.now(),
+        });
+      }
+      return;
+    }
+
+    if (state.role === 'client' && leftClientId === state.hostClientId) {
+      this.store.getState().setSessionState({ status: 'reconnecting' });
+      void this.attemptHostMigration('disconnect');
+    }
+  }
+
+  private stepDownToClient(newHostClientId: string) {
+    this.store.getState().setSessionState({
+      role: 'client',
+      hostClientId: newHostClientId,
+      hostTakeoverActive: false,
+    });
+    void this.nearby.stop();
+    this.startClientWatchdog();
+  }
+
+  public async attemptHostMigration(_reason: 'timeout' | 'disconnect' = 'timeout'): Promise<boolean> {
+    if (this.migrationInProgress || this.isLeaving) return false;
+    const state = this.store.getState();
+    if (!state.snapshot || !state.roomCode) return false;
+    if (state.role === 'host') return false;
+
+    const myClientId = this.getClientId();
+    const oldHostId = state.snapshot.hostClientId;
+    const excluded = new Set<string>([oldHostId]);
+
+    const candidate = electNextHost(state.snapshot.participants, excluded);
+    if (!candidate) return false;
+
+    if (candidate.clientId === myClientId) {
+      this.migrationInProgress = true;
+      try {
+        const migrated = applyHostMigrationToSnapshot(state.snapshot, myClientId, Date.now());
+        this.store.getState().setSessionState({
+          role: 'host',
+          status: 'connected',
+          hostClientId: myClientId,
+          hostTakeoverActive: false,
+          participants: migrated.participants,
+          snapshot: migrated,
+        });
+
+        if (!this.disablePersistence) {
+          saveSessionTicket({
+            roomCode: migrated.roomCode,
+            roomSecret: state.roomSecret ?? undefined,
+            role: 'host',
+            clientId: myClientId,
+            savedAt: Date.now(),
+          });
+        }
+
+        const claim: HostMigrationClaim = {
+          newHostClientId: myClientId,
+          oldHostClientId: oldHostId,
+          version: migrated.version,
+          claimedAt: Date.now(),
+        };
+        if (this.room) {
+          await this.room.send('migrate', claim);
+          await this.room.send('state', migrated);
+        }
+
+        this.startHostLoops();
+        this.onSnapshotApplied?.(migrated, 'migration');
+        this.showSystemNotice(`${candidate.name} is nu Host`);
+        triggerHaptic('warning');
+
+        if (migrated.phase === GamePhase.SETUP) {
+          void this.nearby.startAdvertising(() => this.getCurrentBeacon());
+        }
+        return true;
+      } finally {
+        this.migrationInProgress = false;
+      }
+    }
+
+    // Another peer is elected — wait briefly for their claim; if they're also offline, skip them later
+    this.store.getState().setSessionState({ status: 'reconnecting' });
+    this.lastHostHeartbeatAt = Date.now() - Math.floor(this.hostTimeoutMs * 0.5);
+    return false;
+  }
+
+  private handleMigrationClaim(claim: HostMigrationClaim) {
+    const state = this.store.getState();
+    if (!state.snapshot) return;
+    const myClientId = this.getClientId();
+
+    if (claim.newHostClientId === myClientId) return;
+    if (claim.version <= state.snapshot.version && state.role === 'host') return;
+
+    const newHost = state.snapshot.participants.find((p) => p.clientId === claim.newHostClientId);
+    this.stepDownToClient(claim.newHostClientId);
+    this.lastHostHeartbeatAt = Date.now();
+    this.store.getState().setSessionState({ status: 'connected' });
+    if (newHost) {
+      this.showSystemNotice(`${newHost.name} is nu Host`);
+    }
+  }
+
+  private handleControlMessage(ctrl: ControlMessage, peerId: string) {
+    const state = this.store.getState();
+    const myClientId = this.getClientId();
+
+    if (ctrl.type === 'REQUEST_SNAPSHOT' && state.role === 'host' && state.snapshot && this.room) {
+      void this.room.send('state', state.snapshot, peerId);
+      return;
+    }
+
+    if (ctrl.targetClientId && ctrl.targetClientId !== myClientId) return;
+
+    if (ctrl.type === 'KICKED') {
+      this.store.getState().setSessionState({ error: 'Je bent uit de lobby verwijderd.' });
+      void this.leaveRoom();
+      return;
+    }
+    if (ctrl.type === 'ROOM_LOCKED') {
+      this.store.getState().setSessionState({ status: 'error', error: 'Deze lobby is vergrendeld.' });
+      return;
+    }
+    if (ctrl.type === 'ROOM_FULL') {
+      this.store.getState().setSessionState({ status: 'error', error: 'Deze lobby is vol.' });
+      return;
+    }
+    if (ctrl.type === 'BAD_SECRET') {
+      this.store.getState().setSessionState({ status: 'error', error: 'Ongeldige uitnodiging.' });
+    }
+  }
+
+  private handleIncomingCommand(envelope: CommandEnvelope, peerId: string) {
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.snapshot) return;
+    if (this.seenCommandIds.has(envelope.id)) return;
+    this.seenCommandIds.add(envelope.id);
+    if (this.seenCommandIds.size > 500) {
+      const oldest = this.seenCommandIds.values().next().value;
+      if (oldest) this.seenCommandIds.delete(oldest);
+    }
+
+    const { command, senderClientId } = envelope;
+
+    if (command.type === 'JOIN_REQUEST') {
+      this.handleJoinRequest(command.profile, command.roomSecret, peerId);
+      return;
+    }
+
+    if (command.type === 'UPDATE_PROFILE') {
+      const idx = state.snapshot.participants.findIndex((p) => p.clientId === senderClientId);
+      if (idx === -1) return;
+      const target = state.snapshot.participants[idx];
+      const nextName = (command.profile.name || target.name).trim().slice(0, 12);
+      const nextImg = sanitizeAvatarImage(command.profile.image);
+      const nextParticipants = [...state.snapshot.participants];
+      nextParticipants[idx] = {
+        ...target,
+        name: nextName,
+        avatarColor: command.profile.avatarColor ?? target.avatarColor,
+        image: nextImg,
+        connected: true,
+        lastSeenAt: Date.now(),
+      };
+      const nextPlayers = state.snapshot.players.map((pl) =>
+        pl.id === target.playerId
+          ? { ...pl, name: nextName, avatarColor: command.profile.avatarColor ?? pl.avatarColor, image: nextImg }
+          : pl
+      );
+      const versioned = this.broadcastSnapshot({
+        ...state.snapshot,
+        participants: nextParticipants,
+        players: nextPlayers,
+        updatedAt: Date.now(),
+      });
+      if (versioned) this.onSnapshotApplied?.(versioned, 'roster');
+      return;
+    }
+
+    if (command.type === 'LEAVE') {
+      const idx = state.snapshot.participants.findIndex((p) => p.clientId === senderClientId);
+      if (idx === -1) return;
+      const leaving = state.snapshot.participants[idx];
+      if (state.snapshot.phase === GamePhase.SETUP) {
+        const versioned = this.broadcastSnapshot({
+          ...state.snapshot,
+          participants: state.snapshot.participants.filter((p) => p.clientId !== senderClientId),
+          players: state.snapshot.players.filter((pl) => pl.id !== leaving.playerId),
+          updatedAt: Date.now(),
+        });
+        if (versioned) this.onSnapshotApplied?.(versioned, 'roster');
+      } else {
+        const participants = [...state.snapshot.participants];
+        participants[idx] = { ...leaving, connected: false };
+        const versioned = this.broadcastSnapshot({
+          ...state.snapshot,
+          participants,
+          updatedAt: Date.now(),
+        });
+        if (versioned) this.onSnapshotApplied?.(versioned, 'roster');
+      }
+      return;
+    }
+
+    // Mark sender alive
+    const pIdx = state.snapshot.participants.findIndex((p) => p.clientId === senderClientId);
+    if (pIdx !== -1 && !state.snapshot.participants[pIdx].connected) {
+      const participants = [...state.snapshot.participants];
+      participants[pIdx] = { ...participants[pIdx], connected: true, lastSeenAt: Date.now() };
+      this.store.getState().setSessionState({
+        snapshot: { ...state.snapshot, participants },
+        participants,
+      });
+    }
+
+    void this.hostCommandExecutor?.(command, senderClientId);
+  }
+
+  private handleJoinRequest(profile: PlayerProfile, roomSecret: string | undefined, peerId: string) {
+    const state = this.store.getState();
+    const snapshot = state.snapshot;
+    if (!snapshot || !this.room) return;
+
+    if (snapshot.bannedClientIds.includes(profile.clientId)) {
+      void this.room.send(
+        'ctrl',
+        { type: 'KICKED', targetClientId: profile.clientId, sentAt: Date.now() } satisfies ControlMessage,
+        peerId
+      );
+      return;
+    }
+
+    const existingIdx = snapshot.participants.findIndex((p) => p.clientId === profile.clientId);
+    const now = Date.now();
+    const cleanName = (profile.name || '').trim().slice(0, 12) || `Player ${snapshot.players.length + 1}`;
+    const cleanImage = sanitizeAvatarImage(profile.image);
+
+    if (existingIdx !== -1) {
+      // Returning player reconnects seamlessly into their existing slot (even if locked or mid-game!)
+      const existing = snapshot.participants[existingIdx];
+      const nextParticipants = [...snapshot.participants];
+      nextParticipants[existingIdx] = {
+        ...existing,
+        name: cleanName || existing.name,
+        avatarColor: profile.avatarColor ?? existing.avatarColor,
+        image: cleanImage ?? existing.image,
+        connected: true,
+        lastSeenAt: now,
+      };
+      const nextPlayers = snapshot.players.map((pl) =>
+        pl.id === existing.playerId
+          ? {
+              ...pl,
+              name: cleanName || pl.name,
+              avatarColor: profile.avatarColor ?? pl.avatarColor,
+              image: cleanImage ?? pl.image,
+            }
+          : pl
+      );
+      const rosterChanged =
+        !existing.connected ||
+        (cleanName || existing.name) !== existing.name ||
+        (profile.avatarColor ?? existing.avatarColor) !== existing.avatarColor ||
+        (cleanImage ?? existing.image) !== existing.image;
+      const versioned = this.broadcastSnapshot({
+        ...snapshot,
+        participants: nextParticipants,
+        players: nextPlayers,
+        updatedAt: now,
+      });
+      if (versioned && rosterChanged) this.onSnapshotApplied?.(versioned, 'roster');
+      return;
+    }
+
+    // New participant check: lock & capacity
+    if (snapshot.locked) {
+      if (state.roomSecret && roomSecret !== state.roomSecret) {
+        void this.room.send(
+          'ctrl',
+          { type: 'ROOM_LOCKED', targetClientId: profile.clientId, sentAt: now } satisfies ControlMessage,
+          peerId
+        );
+        return;
+      }
+    }
+
+    if (snapshot.players.length >= MAX_MULTIPLAYER_PLAYERS) {
+      void this.room.send(
+        'ctrl',
+        { type: 'ROOM_FULL', targetClientId: profile.clientId, sentAt: now } satisfies ControlMessage,
+        peerId
+      );
+      return;
+    }
+
+    const playerId = `mp_${profile.clientId}`;
+    const avatarColor =
+      profile.avatarColor || AVATAR_COLORS[snapshot.players.length % AVATAR_COLORS.length];
+
+    const newParticipant: RoomParticipant = {
+      clientId: profile.clientId,
+      playerId,
+      name: cleanName,
+      avatarColor,
+      image: cleanImage,
+      isHost: false,
+      isGuest: false,
+      connected: true,
+      joinedAt: now,
+      lastSeenAt: now,
+    };
+
+    const newPlayer: Player = {
+      id: playerId,
+      name: cleanName,
+      hand: [],
+      drinksTaken: 0,
+      drinksDistributed: 0,
+      adtjes: 0,
+      isDealer: false,
+      avatarColor,
+      image: cleanImage,
+      ownerClientId: profile.clientId,
+      isGuest: false,
+    };
+
+    const versioned = this.broadcastSnapshot({
+      ...snapshot,
+      participants: [...snapshot.participants, newParticipant],
+      players: [...snapshot.players, newPlayer],
+      updatedAt: now,
+    });
+    if (versioned) this.onSnapshotApplied?.(versioned, 'roster');
+    this.nearby.broadcastNow();
+    triggerHaptic('light');
+  }
+
+  private handleIncomingSnapshot(incoming: SyncedGameSnapshot) {
+    const state = this.store.getState();
+    const myClientId = this.getClientId();
+
+    if (incoming.bannedClientIds.includes(myClientId)) {
+      this.store.getState().setSessionState({ error: 'Je bent uit de lobby verwijderd.' });
+      void this.leaveRoom();
+      return;
+    }
+
+    const currentVersion = state.snapshot?.version ?? 0;
+    if (incoming.version < currentVersion) return;
+
+    // If old host wakes up later and receives a newer snapshot with a different host, become client
+    if (state.role === 'host' && incoming.hostClientId !== myClientId && incoming.version > currentVersion) {
+      this.stepDownToClient(incoming.hostClientId);
+    }
+
+    const me = incoming.participants.find((p) => p.clientId === myClientId);
+    this.lastHostHeartbeatAt = Date.now();
+
+    this.store.getState().setSessionState({
+      status: 'connected',
+      roomCode: incoming.roomCode,
+      hostClientId: incoming.hostClientId,
+      locked: incoming.locked,
+      participants: incoming.participants,
+      localPlayerId: me?.playerId ?? state.localPlayerId,
+      snapshot: incoming,
+      error: null,
+    });
+
+    if (state.role === 'client') {
+      this.nearby.stop().catch(() => undefined);
+    }
+
+    if (incoming.recentSipEvents.length > 0) {
+      this.processSipEvents(incoming.recentSipEvents, me?.playerId ?? state.localPlayerId);
+    }
+
+    this.onSnapshotApplied?.(incoming, 'remote');
+  }
+
+  public processSipEvents(events: SipAnnouncementEvent[], overrideLocalPlayerId?: string | null) {
+    const localPlayerId = overrideLocalPlayerId ?? this.store.getState().localPlayerId;
+
+    for (const event of events) {
+      if (this.seenSipEventIds.has(event.id)) continue;
+      this.seenSipEventIds.add(event.id);
+      if (this.seenSipEventIds.size > 400) {
+        const oldest = this.seenSipEventIds.values().next().value;
+        if (oldest) this.seenSipEventIds.delete(oldest);
+      }
+
+      // Announce to everyone
+      if (this.sipToastTimer) clearTimeout(this.sipToastTimer);
+      this.store.getState().setSessionState({ sipToast: event });
+      this.sipToastTimer = setTimeout(() => {
+        this.store.getState().setSessionState({ sipToast: null });
+      }, 4000);
+
+      // Check if THIS phone is a target receiving sips (prominent vibration + overlay!)
+      const isDirectTarget = Boolean(localPlayerId && event.targetPlayerId === localPlayerId);
+      const isDiscoTarget = Boolean(
+        event.reason === 'disco' && localPlayerId && event.sourcePlayerId !== localPlayerId
+      );
+
+      if (isDirectTarget || isDiscoTarget) {
+        if (this.sipAlertTimer) clearTimeout(this.sipAlertTimer);
+        this.store.getState().setSessionState({ activeSipAlert: event });
+        void triggerSipAlertHaptic(event.sips);
+        this.onSipAlertSound?.(event);
+        this.sipAlertTimer = setTimeout(() => {
+          this.store.getState().setSessionState({ activeSipAlert: null });
+        }, 3800);
+      }
+    }
+  }
+
+  public dismissSipAlert() {
+    if (this.sipAlertTimer) clearTimeout(this.sipAlertTimer);
+    this.store.getState().setSessionState({ activeSipAlert: null });
+  }
+
+  public async hostRoom(initialSettings?: Partial<SyncedGameSettings>, profileOverride?: Partial<PlayerProfile>) {
+    await this.leaveRoom({ preserveProfile: true });
+    this.isLeaving = false;
+
+    if (profileOverride) {
+      this.store.getState().setProfile(profileOverride);
+    }
+
+    const profile = this.store.getState().profile;
+    const clientId = this.getClientId();
+    const roomCode = generateRoomCode();
+    const roomSecret = generateRoomSecret();
+    const now = Date.now();
+    const hostPlayerId = `mp_${clientId}`;
+
+    const hostParticipant: RoomParticipant = {
+      clientId,
+      playerId: hostPlayerId,
+      name: (profile.name || '').trim().slice(0, 12) || 'Host',
+      avatarColor: profile.avatarColor || AVATAR_COLORS[0],
+      image: sanitizeAvatarImage(profile.image),
+      isHost: true,
+      isGuest: false,
+      connected: true,
+      joinedAt: now,
+      lastSeenAt: now,
+    };
+
+    const snapshot = this.buildInitialSnapshot(roomCode, hostParticipant, initialSettings);
+
+    this.store.getState().setSessionState({
+      role: 'host',
+      status: 'connecting',
+      roomCode,
+      roomSecret,
+      hostClientId: clientId,
+      locked: false,
+      localPlayerId: hostPlayerId,
+      participants: [hostParticipant],
+      snapshot,
+      error: null,
+      hostTakeoverActive: false,
+    });
+
+    const room = await this.transport.joinRoom(this.roomTopic(roomCode));
+    if (this.isLeaving) {
+      await room.leave();
+      return roomCode;
+    }
+
+    this.room = room;
+    this.bindRoomChannels(room);
+    this.store.getState().setSessionState({ status: 'connected' });
+
+    if (!this.disablePersistence) {
+      saveSessionTicket({
+        roomCode,
+        roomSecret,
+        role: 'host',
+        clientId,
+        savedAt: Date.now(),
+      });
+    }
+
+    this.startHostLoops();
+    this.onSnapshotApplied?.(snapshot, 'roster');
+    void this.nearby.startAdvertising(() => this.getCurrentBeacon());
+    return roomCode;
+  }
+
+  public async joinRoom(
+    rawRoomCode: string,
+    roomSecret?: string,
+    profileOverride?: Partial<PlayerProfile>
+  ) {
+    const roomCode = normalizeRoomCode(rawRoomCode);
+    if (roomCode.length < 4) {
+      this.store.getState().setSessionState({ status: 'error', error: 'Ongeldige kamercode.' });
+      return;
+    }
+
+    await this.leaveRoom({ preserveProfile: true });
+    this.isLeaving = false;
+    this.joinAttemptSecret = roomSecret;
+
+    if (profileOverride) {
+      this.store.getState().setProfile(profileOverride);
+    }
+
+    const clientId = this.getClientId();
+    this.store.getState().setSessionState({
+      role: 'client',
+      status: 'connecting',
+      roomCode,
+      roomSecret: roomSecret ?? null,
+      error: null,
+      hostTakeoverActive: false,
+    });
+
+    const room = await this.transport.joinRoom(this.roomTopic(roomCode));
+    if (this.isLeaving) {
+      await room.leave();
+      return;
+    }
+
+    this.room = room;
+    this.bindRoomChannels(room);
+
+    if (!this.disablePersistence) {
+      saveSessionTicket({
+        roomCode,
+        roomSecret,
+        role: 'client',
+        clientId,
+        savedAt: Date.now(),
+      });
+    }
+
+    this.startClientWatchdog();
+    // Send join request immediately to any already-connected peer
+    this.sendJoinRequest();
+  }
+
+  public async startNearbyScan(options: { autoJoin?: boolean } = {}) {
+    this.autoJoinEnabled = Boolean(options.autoJoin);
+    if (this.autoJoinTimer) {
+      clearTimeout(this.autoJoinTimer);
+      this.autoJoinTimer = null;
+    }
+
+    await this.nearby.startScanning((beacons) => {
+      this.store.getState().setSessionState({ nearbyLobbies: beacons });
+
+      if (!this.autoJoinEnabled || this.store.getState().role !== 'idle') return;
+
+      const openBeacons = beacons.filter((b) => !b.locked && !b.started && b.playerCount < b.maxPlayers);
+      if (openBeacons.length === 1 && !this.autoJoinTimer) {
+        this.autoJoinTimer = setTimeout(() => {
+          this.autoJoinTimer = null;
+          if (!this.autoJoinEnabled || this.store.getState().role !== 'idle') return;
+          const currentOpen = this.store
+            .getState()
+            .nearbyLobbies.filter((b) => !b.locked && !b.started && b.playerCount < b.maxPlayers);
+          if (currentOpen.length === 1) {
+            this.autoJoinEnabled = false;
+            void this.joinRoom(currentOpen[0].roomCode, currentOpen[0].roomSecret);
+          }
+        }, this.autoJoinSettleMs);
+      } else if (openBeacons.length !== 1 && this.autoJoinTimer) {
+        clearTimeout(this.autoJoinTimer);
+        this.autoJoinTimer = null;
+      }
+    });
+  }
+
+  public cancelAutoJoin() {
+    this.autoJoinEnabled = false;
+    if (this.autoJoinTimer) {
+      clearTimeout(this.autoJoinTimer);
+      this.autoJoinTimer = null;
+    }
+  }
+
+  public async enableGeoNearby(): Promise<boolean> {
+    return this.nearby.enableGeoDiscovery();
+  }
+
+  public async stopNearbyScan() {
+    this.cancelAutoJoin();
+    await this.nearby.stop();
+  }
+
+  public broadcastSnapshot(
+    nextSnapshot: SyncedGameSnapshot,
+    options?: { sipEvents?: SipAnnouncementEvent[] }
+  ): SyncedGameSnapshot | null {
+    const state = this.store.getState();
+    if (state.role !== 'host') return null;
+
+    const mergedSipEvents = options?.sipEvents
+      ? [...(nextSnapshot.recentSipEvents || []), ...options.sipEvents].slice(-12)
+      : nextSnapshot.recentSipEvents;
+
+    const versioned: SyncedGameSnapshot = {
+      ...nextSnapshot,
+      version: (state.snapshot?.version ?? 0) + 1,
+      recentSipEvents: mergedSipEvents,
+      updatedAt: Date.now(),
+    };
+
+    this.store.getState().setSessionState({
+      snapshot: versioned,
+      participants: versioned.participants,
+      locked: versioned.locked,
+      hostClientId: versioned.hostClientId,
+    });
+
+    if (options?.sipEvents && options.sipEvents.length > 0) {
+      this.processSipEvents(options.sipEvents);
+    }
+
+    if (this.room) {
+      void this.room.send('state', versioned);
+    }
+
+    if (versioned.phase === GamePhase.SETUP) {
+      this.nearby.broadcastNow();
+    }
+
+    return versioned;
+  }
+
+  public emitSipEvent(event: SipAnnouncementEvent) {
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.snapshot) return;
+    this.broadcastSnapshot(state.snapshot, { sipEvents: [event] });
+  }
+
+  public sendCommand(command: MultiplayerCommand) {
+    const state = this.store.getState();
+    const myClientId = this.getClientId();
+
+    if (state.role === 'host') {
+      void this.hostCommandExecutor?.(command, myClientId);
+      return;
+    }
+
+    if (!this.room || state.role !== 'client') return;
+    const envelope: CommandEnvelope = {
+      id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      senderClientId: myClientId,
+      command,
+      sentAt: Date.now(),
+    };
+    void this.room.send('cmd', envelope);
+  }
+
+  public updateLocalProfile(update: Partial<PlayerProfile>) {
+    this.store.getState().setProfile(update);
+    const state = this.store.getState();
+    const profile = state.profile;
+    if (state.role === 'host' && state.snapshot) {
+      const myClientId = this.getClientId();
+      const nextName = (profile.name || '').trim().slice(0, 12) || 'Host';
+      const nextImg = sanitizeAvatarImage(profile.image);
+      const participants = state.snapshot.participants.map((p) =>
+        p.clientId === myClientId
+          ? { ...p, name: nextName, avatarColor: profile.avatarColor ?? p.avatarColor, image: nextImg }
+          : p
+      );
+      const players = state.snapshot.players.map((pl) =>
+        pl.ownerClientId === myClientId && !pl.isGuest
+          ? { ...pl, name: nextName, avatarColor: profile.avatarColor ?? pl.avatarColor, image: nextImg }
+          : pl
+      );
+      const versioned = this.broadcastSnapshot({ ...state.snapshot, participants, players, updatedAt: Date.now() });
+      if (versioned) this.onSnapshotApplied?.(versioned, 'roster');
+    } else if (state.role === 'client') {
+      this.sendCommand({
+        type: 'UPDATE_PROFILE',
+        profile: {
+          name: profile.name,
+          avatarColor: profile.avatarColor,
+          image: sanitizeAvatarImage(profile.image),
+        },
+      });
+    }
+  }
+
+  public toggleLock() {
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.snapshot) return;
+    const locked = !state.locked;
+    this.broadcastSnapshot({ ...state.snapshot, locked });
+    triggerHaptic('light');
+  }
+
+  public kickParticipant(targetClientId: string) {
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.snapshot) return;
+    if (targetClientId === this.getClientId()) return;
+
+    const target = state.snapshot.participants.find((p) => p.clientId === targetClientId);
+    if (!target) return;
+
+    const peerId = this.clientIdToPeer.get(targetClientId);
+    if (this.room && !target.isGuest) {
+      void this.room.send(
+        'ctrl',
+        { type: 'KICKED', targetClientId, sentAt: Date.now() } satisfies ControlMessage,
+        peerId
+      );
+    }
+
+    const nextBanned = target.isGuest
+      ? state.snapshot.bannedClientIds
+      : Array.from(new Set([...state.snapshot.bannedClientIds, targetClientId]));
+
+    const versioned = this.broadcastSnapshot({
+      ...state.snapshot,
+      bannedClientIds: nextBanned,
+      participants: state.snapshot.participants.filter((p) => p.clientId !== targetClientId),
+      players: state.snapshot.players.filter((pl) => pl.id !== target.playerId),
+      updatedAt: Date.now(),
+    });
+    if (versioned) this.onSnapshotApplied?.(versioned, 'roster');
+    triggerHaptic('medium');
+  }
+
+  public addGuest(name: string, avatarColor?: string, image?: string) {
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.snapshot) return;
+    if (state.snapshot.players.length >= MAX_MULTIPLAYER_PLAYERS) return;
+    const cleanName = name.trim().slice(0, 12);
+    if (!cleanName) return;
+
+    const hostClientId = this.getClientId();
+    const now = Date.now();
+    const guestId = `guest_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const color = avatarColor || AVATAR_COLORS[state.snapshot.players.length % AVATAR_COLORS.length];
+    const cleanImg = sanitizeAvatarImage(image);
+
+    const participant: RoomParticipant = {
+      clientId: guestId,
+      playerId: guestId,
+      name: cleanName,
+      avatarColor: color,
+      image: cleanImg,
+      isHost: false,
+      isGuest: true,
+      connected: true,
+      joinedAt: now,
+      lastSeenAt: now,
+    };
+
+    const player: Player = {
+      id: guestId,
+      name: cleanName,
+      hand: [],
+      drinksTaken: 0,
+      drinksDistributed: 0,
+      adtjes: 0,
+      isDealer: false,
+      avatarColor: color,
+      image: cleanImg,
+      ownerClientId: hostClientId,
+      isGuest: true,
+    };
+
+    const versioned = this.broadcastSnapshot({
+      ...state.snapshot,
+      participants: [...state.snapshot.participants, participant],
+      players: [...state.snapshot.players, player],
+      updatedAt: now,
+    });
+    if (versioned) this.onSnapshotApplied?.(versioned, 'roster');
+    triggerHaptic('light');
+  }
+
+  public removeGuest(guestPlayerId: string) {
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.snapshot) return;
+    const target = state.snapshot.participants.find((p) => p.playerId === guestPlayerId && p.isGuest);
+    if (!target) return;
+    const versioned = this.broadcastSnapshot({
+      ...state.snapshot,
+      participants: state.snapshot.participants.filter((p) => p.playerId !== guestPlayerId),
+      players: state.snapshot.players.filter((pl) => pl.id !== guestPlayerId),
+      updatedAt: Date.now(),
+    });
+    if (versioned) this.onSnapshotApplied?.(versioned, 'roster');
+  }
+
+  public setHostTakeoverActive(active: boolean) {
+    if (this.store.getState().role !== 'host') return;
+    this.store.getState().setSessionState({ hostTakeoverActive: active });
+  }
+
+  public async tryResumePersistedSession(): Promise<boolean> {
+    if (this.disablePersistence) return false;
+    const ticket = loadSessionTicket();
+    if (!ticket) return false;
+    // Rejoin as client first so if another peer became host while we slept, we sync their newer state!
+    // If nobody responds, we stay in room waiting for reconnect.
+    await this.joinRoom(ticket.roomCode, ticket.roomSecret, { clientId: ticket.clientId });
+    return true;
+  }
+
+  public handleWakeOrOnline() {
+    const state = this.store.getState();
+    if (state.role === 'client' && this.room) {
+      this.sendJoinRequest();
+      void this.room.send('ctrl', { type: 'REQUEST_SNAPSHOT', sentAt: Date.now() } satisfies ControlMessage);
+    } else if (state.role === 'host' && this.room && state.snapshot) {
+      void this.room.send('state', state.snapshot);
+    }
+  }
+
+  public async leaveRoom(options?: { preserveProfile?: boolean }) {
+    this.isLeaving = true;
+    const state = this.store.getState();
+
+    if (this.room && state.role === 'client') {
+      const envelope: CommandEnvelope = {
+        id: `cmd_${Date.now()}_leave`,
+        senderClientId: this.getClientId(),
+        command: { type: 'LEAVE' },
+        sentAt: Date.now(),
+      };
+      void this.room.send('cmd', envelope);
+    }
+
+    this.clearTimers();
+    this.clearRoomListeners();
+    await this.nearby.stop();
+
+    if (this.room) {
+      await this.room.leave();
+      this.room = null;
+    }
+
+    this.seenSipEventIds.clear();
+    this.seenCommandIds.clear();
+    this.joinAttemptSecret = undefined;
+
+    if (!this.disablePersistence && !options?.preserveProfile) {
+      clearSessionTicket();
+    }
+
+    if (!options?.preserveProfile) {
+      this.store.getState().resetSession();
+    }
+  }
+
+  public getInviteUrl(): string {
+    const state = this.store.getState();
+    if (!state.roomCode || typeof window === 'undefined') return '';
+    const url = new URL(window.location.href);
+    url.searchParams.set('join', state.roomCode);
+    if (state.roomSecret) {
+      url.searchParams.set('s', state.roomSecret);
+    }
+    return url.toString();
+  }
+}
+
+// Singleton used by App.tsx
+export const mpSession = new MultiplayerSessionManager();
