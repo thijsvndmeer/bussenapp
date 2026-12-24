@@ -176,7 +176,8 @@ const concatBytes = (a: Uint8Array, b: Uint8Array): Uint8Array => {
 export class LightweightMqttClient {
   public connected = false;
   private url: string;
-  private reconnectPeriod: number;
+  private baseReconnectPeriod: number;
+  private currentReconnectPeriod: number;
   private connectTimeout: number;
   private keepAliveSec: number;
   private clientId: string;
@@ -184,7 +185,9 @@ export class LightweightMqttClient {
   private closedManually = false;
   private packetId = 1;
   private pendingBuf: Uint8Array = new Uint8Array(0);
+  private lastActivityAt = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private pingInFlightTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Map<string, Set<MqttEventListener>>();
@@ -192,9 +195,10 @@ export class LightweightMqttClient {
 
   constructor(url: string, options: LightweightMqttOptions = {}) {
     this.url = url;
-    this.reconnectPeriod = options.reconnectPeriod ?? 2000;
+    this.baseReconnectPeriod = options.reconnectPeriod ?? 2000;
+    this.currentReconnectPeriod = this.baseReconnectPeriod;
     this.connectTimeout = options.connectTimeout ?? 5000;
-    this.keepAliveSec = options.keepAliveSec ?? 45;
+    this.keepAliveSec = options.keepAliveSec ?? 30;
     this.clientId =
       options.clientId ??
       `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`.slice(0, 22);
@@ -226,6 +230,10 @@ export class LightweightMqttClient {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
+    if (this.pingInFlightTimer) {
+      clearTimeout(this.pingInFlightTimer);
+      this.pingInFlightTimer = null;
+    }
     if (this.connectTimer) {
       clearTimeout(this.connectTimer);
       this.connectTimer = null;
@@ -234,10 +242,30 @@ export class LightweightMqttClient {
 
   private scheduleReconnect() {
     if (this.closedManually || this.reconnectTimer) return;
+    const delay = this.currentReconnectPeriod;
+    this.currentReconnectPeriod = Math.min(15_000, Math.round(delay * 1.6));
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.closedManually) this.connectSocket();
-    }, this.reconnectPeriod);
+    }, delay);
+  }
+
+  public reconnectNow() {
+    if (this.closedManually || this.connected) return;
+    this.currentReconnectPeriod = this.baseReconnectPeriod;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {
+        // ignore
+      }
+      this.ws = null;
+    }
+    this.connectSocket();
   }
 
   private connectSocket() {
@@ -262,6 +290,7 @@ export class LightweightMqttClient {
 
       ws.addEventListener('open', () => {
         if (this.ws !== ws || this.closedManually) return;
+        this.lastActivityAt = Date.now();
         ws.send(encodeConnect(this.clientId, this.keepAliveSec));
       });
 
@@ -269,6 +298,11 @@ export class LightweightMqttClient {
         if (this.ws !== ws) return;
         const processChunk = (chunk: Uint8Array) => {
           if (this.ws !== ws) return;
+          this.lastActivityAt = Date.now();
+          if (this.pingInFlightTimer) {
+            clearTimeout(this.pingInFlightTimer);
+            this.pingInFlightTimer = null;
+          }
           this.pendingBuf = concatBytes(this.pendingBuf, chunk);
           const { packets, remainder } = parseIncomingPackets(this.pendingBuf);
           this.pendingBuf = remainder;
@@ -281,9 +315,22 @@ export class LightweightMqttClient {
               }
               if (pkt.returnCode === 0) {
                 this.connected = true;
+                this.currentReconnectPeriod = this.baseReconnectPeriod;
                 this.pingTimer = setInterval(() => {
                   if (this.connected && this.ws && this.ws.readyState === WebSocket.OPEN) {
+                    const pingSentAt = Date.now();
                     this.ws.send(encodePingReq());
+                    if (this.pingInFlightTimer) clearTimeout(this.pingInFlightTimer);
+                    this.pingInFlightTimer = setTimeout(() => {
+                      this.pingInFlightTimer = null;
+                      if (this.ws === ws && this.connected && this.lastActivityAt < pingSentAt) {
+                        try {
+                          ws.close();
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }, 10_000);
                   }
                 }, Math.max(10000, Math.floor((this.keepAliveSec * 1000) / 2)));
                 this.emit('connect');

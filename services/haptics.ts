@@ -21,28 +21,59 @@ const lastTriggeredAtByType = new Map<HapticType, number>();
 const webVibrationPatterns: Record<HapticType, VibratePattern> = {
   subtle: 3,
   tick: 5,
-  light: 15,
-  medium: 40,
-  heavy: 80,
-  success: [25, 30, 25],
-  warning: [50, 30, 50],
-  error: [90, 40, 90],
-  majorLoss: [200, 150, 200, 150, 300],
-  turnAlert: [30, 50, 30],
-  sipAlert: [200, 90, 240, 90, 360],
+  light: 18,
+  medium: 60,
+  heavy: 120,
+  success: [45, 45, 70],
+  warning: [80, 50, 90],
+  error: [160, 60, 220],
+  majorLoss: [320, 120, 320, 120, 550],
+  turnAlert: [70, 60, 110],
+  sipAlert: [320, 90, 420, 110, 650],
 };
 
 const sleepMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-const buildSipAlertPattern = (sips: number): number[] => {
-  const pulses = Math.min(Math.max(Math.round(sips || 1), 1), 4);
-  const pattern: number[] = [];
-  for (let i = 0; i < pulses; i++) {
-    pattern.push(220);
+// Four distinct heavy rhythmic alert motifs so consecutive drink alerts never feel flat
+const SIP_ALERT_VARIANTS: number[][] = [
+  [320, 90, 420, 110, 650],                // escalating heavy slams
+  [180, 70, 180, 70, 180, 110, 700],       // rapid triple-hit into long rumble
+  [420, 100, 220, 90, 420, 110, 720],      // heartbeat-boom into siren hold
+  [260, 130, 380, 100, 260, 120, 680],     // syncopated heavy knocks into finale buzz
+];
+
+let sipVariantCounter = 0;
+
+const buildSipAlertPattern = (sips: number, variant?: number): number[] => {
+  const idx =
+    typeof variant === 'number'
+      ? Math.abs(Math.floor(variant)) % SIP_ALERT_VARIANTS.length
+      : sipVariantCounter++ % SIP_ALERT_VARIANTS.length;
+  const base = SIP_ALERT_VARIANTS[idx];
+  const count = Math.min(Math.max(Math.round(sips || 1), 1), 5);
+  const extraPulses = count - 1;
+  if (extraPulses <= 0) return [...base];
+
+  const intro = base.slice(0, -1);
+  const finale = base[base.length - 1];
+  const pattern = [...intro];
+  for (let i = 0; i < extraPulses; i++) {
+    pattern.push(320 + (i % 2) * 100);
     pattern.push(100);
   }
-  pattern.push(380);
+  pattern.push(finale);
   return pattern;
+};
+
+const playNativeVibratePattern = async (pattern: number[]) => {
+  for (let i = 0; i < pattern.length; i++) {
+    const duration = pattern[i];
+    if (i % 2 === 0) {
+      await Haptics.vibrate({ duration });
+    } else {
+      await sleepMs(duration);
+    }
+  }
 };
 
 const triggerNativeHaptic = async (type: HapticType) => {
@@ -81,15 +112,17 @@ const triggerNativeHaptic = async (type: HapticType) => {
       await Haptics.notification({ type: NotificationType.Warning });
       break;
     case 'error':
-      await Haptics.impact({ style: ImpactStyle.Heavy });
+      await Haptics.vibrate({ duration: 180 });
+      await sleepMs(70);
+      await Haptics.vibrate({ duration: 240 });
       break;
     case 'majorLoss':
-      await Haptics.vibrate({ duration: 650 });
+      await playNativeVibratePattern([320, 120, 320, 120, 550]);
       break;
     case 'turnAlert':
-      await Haptics.impact({ style: ImpactStyle.Medium });
-      await sleepMs(80);
-      await Haptics.impact({ style: ImpactStyle.Light });
+      await Haptics.impact({ style: ImpactStyle.Heavy });
+      await sleepMs(90);
+      await Haptics.vibrate({ duration: 120 });
       break;
     case 'sipAlert':
       await triggerNativeSipAlert(1);
@@ -97,13 +130,9 @@ const triggerNativeHaptic = async (type: HapticType) => {
   }
 };
 
-const triggerNativeSipAlert = async (sips: number) => {
-  const pulses = Math.min(Math.max(Math.round(sips || 1), 1), 4);
-  for (let i = 0; i < pulses; i++) {
-    await Haptics.vibrate({ duration: 240 });
-    await sleepMs(120);
-  }
-  await Haptics.vibrate({ duration: 380 });
+const triggerNativeSipAlert = async (sips: number, pattern?: number[]) => {
+  const seq = pattern ?? buildSipAlertPattern(sips);
+  await playNativeVibratePattern(seq);
 };
 
 const triggerWebVibration = (type: HapticType) => {
@@ -138,11 +167,12 @@ export const triggerHaptic = async (type: HapticType) => {
  * Fires `min(max(sips, 1), 4)` strong pulses plus a final long buzz.
  */
 export const triggerSipAlertHaptic = async (sips: number) => {
+  const pattern = buildSipAlertPattern(sips);
   try {
-    await triggerNativeSipAlert(sips);
+    await triggerNativeSipAlert(sips, pattern);
   } catch {
     if (typeof navigator !== 'undefined' && navigator.vibrate) {
-      navigator.vibrate(buildSipAlertPattern(sips));
+      navigator.vibrate(pattern);
     }
   }
 };

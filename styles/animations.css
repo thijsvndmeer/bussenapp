@@ -1566,6 +1566,15 @@
   animation: mpSipAlertPulse 0.9s ease-in-out infinite;
 }
 
+@keyframes sipHoldFill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mp-radar-ping,
   .mp-sip-alert-pulse {

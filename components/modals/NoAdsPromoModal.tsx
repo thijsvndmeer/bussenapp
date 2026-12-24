@@ -76,10 +76,10 @@ export const NoAdsPromoModal: React.FC<NoAdsPromoModalProps> = React.memo(({
                 <Check size={32} strokeWidth={3.2} className="text-emerald-950" />
               </div>
               <h3 className="text-xl font-black text-white uppercase tracking-tight mb-1.5">
-                {t('Geen Reclame Actief!')}
+                {t('Premium Actief!')}
               </h3>
               <p className="text-slate-300 text-xs leading-relaxed mb-5 px-1">
-                {t('Bedankt voor je steun! Alle advertenties zijn voor altijd verwijderd en je kunt direct thema\'s en kaartstijlen wisselen.')}
+                {t("Bedankt voor je steun! Alle advertenties zijn verwijderd en alle Premium thema's & kaartstijlen zijn ontgrendeld.")}
               </p>
               <button
                 type="button"
@@ -103,13 +103,13 @@ export const NoAdsPromoModal: React.FC<NoAdsPromoModalProps> = React.memo(({
               </div>
 
               <h3 className="text-xl font-black text-white tracking-tight leading-tight mb-1.5">
-                {isAfterAd ? t('Klaar met reclame?') : t('Geen Reclame Pas')}
+                {isAfterAd ? t('Klaar met reclame?') : t('Premium')}
               </h3>
 
               <p className="text-slate-300 text-xs leading-relaxed mb-4 px-1">
                 {isAfterAd
-                  ? t('Verwijder alle advertenties voor altijd en wissel direct van thema & kaartstijl.')
-                  : t('Steun de app met één aankoop en speel voor altijd zonder onderbrekingen.')}
+                  ? t("Ga voor Premium: nooit meer reclame plus alle exclusieve thema's & kaartstijlen.")
+                  : t("Speel zonder advertenties en ontgrendel exclusieve thema's & kaartstijlen met één aankoop.")}
               </p>
 
               {/* Scannable benefits */}
@@ -119,6 +119,12 @@ export const NoAdsPromoModal: React.FC<NoAdsPromoModalProps> = React.memo(({
                     <Check size={12} strokeWidth={3} className="text-amber-300" />
                   </span>
                   <span>{t('Geen pop-up reclame meer')}</span>
+                </div>
+                <div className="flex items-center gap-2.5 text-xs font-bold text-slate-100">
+                  <span className="w-5 h-5 rounded-full bg-amber-400/20 border border-amber-300/40 flex items-center justify-center shrink-0">
+                    <Check size={12} strokeWidth={3} className="text-amber-300" />
+                  </span>
+                  <span>{t("Exclusieve Bus & Fris thema's en Neon & Klassiek kaartstijlen")}</span>
                 </div>
                 <div className="flex items-center gap-2.5 text-xs font-bold text-slate-100">
                   <span className="w-5 h-5 rounded-full bg-amber-400/20 border border-amber-300/40 flex items-center justify-center shrink-0">
@@ -155,7 +161,7 @@ export const NoAdsPromoModal: React.FC<NoAdsPromoModalProps> = React.memo(({
                 ) : (
                   <>
                     <Crown size={16} strokeWidth={2.6} />
-                    <span>{t('Verwijder Reclame')} • {price}</span>
+                    <span>{t('Ontgrendel Premium')} • {price}</span>
                   </>
                 )}
               </button>

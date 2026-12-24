@@ -16,11 +16,49 @@ const pendingMatches = {
 };
 
 describe('PyramidMatchModal multiplayer options', () => {
-  it('shows Victims Dock immediately and resolves on 1-tap when alwaysShowTargets=true', () => {
+  it('shows only other players as targets, uses "Jij hebt deze kaart", and resolves on 1-tap', () => {
     const onResolveMatch = vi.fn();
     const { container } = render(
       <PyramidMatchModal
         pendingMatches={pendingMatches}
+        players={players}
+        cardStyle={CardStyle.MODERN}
+        theme={UITheme.CLASSIC}
+        onResolveMatch={onResolveMatch}
+        onDismiss={vi.fn()}
+        t={(k) => k}
+        getSipsText={(n) => `${n} slokken`}
+        alwaysShowTargets={true}
+        requireTargetSelection={true}
+        localPlayerId="p1"
+      />
+    );
+
+    expect(container.querySelector('[data-target-player-id="p1"]')).toBeNull();
+    const bobTarget = container.querySelector('[data-target-player-id="p2"]');
+    expect(bobTarget).not.toBeNull();
+    expect(container.textContent).toContain('Jij hebt deze kaart');
+    expect(container.textContent).not.toContain('Alice heeft deze kaart');
+    expect(container.textContent).toContain('Tik op wie moet drinken');
+    expect(container.textContent).not.toContain('Jouw match');
+
+    fireEvent.click(bobTarget!);
+    expect(onResolveMatch).toHaveBeenCalledWith('p1', 'p2');
+  });
+
+  it('resolves 1-tap for selected source matcher when multiple matchers are shown in multiplayer', () => {
+    const onResolveMatch = vi.fn();
+    const multiMatch = {
+      card: { id: 'c_multi', suit: Suit.HEARTS, rank: Rank.TEN },
+      sips: 2,
+      matches: [
+        { player: players[0], count: 1, initialCount: 1 },
+        { player: players[1], count: 2, initialCount: 2 },
+      ],
+    };
+    const { container } = render(
+      <PyramidMatchModal
+        pendingMatches={multiMatch}
         players={players}
         cardStyle={CardStyle.MODERN}
         theme={UITheme.CLASSIC}
@@ -35,7 +73,6 @@ describe('PyramidMatchModal multiplayer options', () => {
 
     const bobTarget = container.querySelector('[data-target-player-id="p2"]');
     expect(bobTarget).not.toBeNull();
-
     fireEvent.click(bobTarget!);
     expect(onResolveMatch).toHaveBeenCalledWith('p1', 'p2');
   });
@@ -57,7 +94,7 @@ describe('PyramidMatchModal multiplayer options', () => {
     expect(container.querySelector('[data-target-player-id="p2"]')).toBeNull();
   });
 
-  it('does not auto-dismiss a second match modal after previous isClosing transition and respects canDismiss=false', () => {
+  it('does not auto-dismiss a second match modal after previous isClosing transition and allows outside/X dismiss after mount guard', () => {
     vi.useFakeTimers();
     try {
       const onDismiss = vi.fn();
@@ -72,12 +109,13 @@ describe('PyramidMatchModal multiplayer options', () => {
         getSipsText: (n: number) => `${n} slokken`,
         alwaysShowTargets: true,
         requireTargetSelection: true,
-        canDismiss: false,
+        localPlayerId: 'p1',
       };
 
       const { rerender, container } = render(<PyramidMatchModal {...firstProps} isClosing={false} />);
-      // X button hidden when canDismiss=false
-      expect(container.querySelector('button svg.lucide-x')).toBeNull();
+      // X button is available so players can dismiss and distribute to no one
+      const closeBtn = container.querySelector('button svg.lucide-x')?.closest('button') as HTMLElement;
+      expect(closeBtn).not.toBeNull();
 
       // Close first modal then open a second card
       rerender(<PyramidMatchModal {...firstProps} isClosing={true} />);
@@ -93,10 +131,14 @@ describe('PyramidMatchModal multiplayer options', () => {
       vi.advanceTimersByTime(600);
       expect(onDismiss).not.toHaveBeenCalled();
 
-      // Backdrop click must not dismiss when canDismiss=false / requireTargetSelection=true
+      // Tapping outside after mount guard dismisses the modal
       const backdrop = container.querySelector('.fixed.inset-0.z-50') as HTMLElement;
       fireEvent.click(backdrop);
-      expect(onDismiss).not.toHaveBeenCalled();
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+
+      // Clicking X also dismisses
+      fireEvent.click(closeBtn);
+      expect(onDismiss).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

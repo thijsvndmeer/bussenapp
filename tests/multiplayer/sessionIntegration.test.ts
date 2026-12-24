@@ -30,6 +30,7 @@ const createTestStore = (clientId: string, name: string) =>
     localPlayerId: null,
     participants: [],
     nearbyLobbies: [],
+    nearbyDevices: [],
     nearbyStatus: {
       wifiIpHash: null,
       geoStatus: 'idle',
@@ -56,6 +57,7 @@ const createTestStore = (clientId: string, name: string) =>
         localPlayerId: null,
         participants: [],
         nearbyLobbies: [],
+        nearbyDevices: [],
         hostTakeoverActive: false,
         activeSipAlert: null,
         sipToast: null,
@@ -155,11 +157,14 @@ describe('MultiplayerSessionManager integration', () => {
     expect(aliceStore.getState().sipToast?.id).toBe('sip_1');
     expect(bobStore.getState().sipToast?.id).toBe('sip_1');
 
-    // ONLY Bob gets the prominent sip alert overlay
+    // ONLY Bob gets the prominent sip alert overlay, and it stays open until dismissed
     expect(hostStore.getState().activeSipAlert).toBeNull();
     expect(aliceStore.getState().activeSipAlert).toBeNull();
     expect(bobStore.getState().activeSipAlert?.sips).toBe(3);
     expect(vibrateMock).toHaveBeenCalled();
+
+    bobMgr.dismissSipAlert();
+    expect(bobStore.getState().activeSipAlert).toBeNull();
 
     // Re-broadcasting same snapshot does NOT re-trigger vibration
     vibrateMock.mockClear();
@@ -709,5 +714,259 @@ describe('MultiplayerSessionManager integration', () => {
 
     await hostMgr.leaveRoom();
     await bobNewMgr.leaveRoom();
+  });
+
+  it('sniffs other idle phones and open lobbies in the background', async () => {
+    const hub = createInMemoryTransportHub();
+    const sameWifi = async () => '203.0.113.90';
+
+    const aStore = createTestStore('c_a', 'Alice');
+    const bStore = createTestStore('c_b', 'Bob');
+    const aMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_a'),
+      store: aStore,
+      nearbyOptions: { discoverKeysFn: async () => [await sameWifi()], broadcastIntervalMs: 120 },
+      disablePersistence: true,
+    });
+    const bMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_b'),
+      store: bStore,
+      nearbyOptions: { discoverKeysFn: async () => [await sameWifi()], broadcastIntervalMs: 120 },
+      disablePersistence: true,
+    });
+
+    await aMgr.startBackgroundSniff('Alice');
+    await bMgr.startBackgroundSniff('Bob');
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(aStore.getState().nearbyDevices.some((d) => d.clientId === 'c_b' && d.name === 'Bob')).toBe(true);
+    expect(bStore.getState().nearbyDevices.some((d) => d.clientId === 'c_a' && d.name === 'Alice')).toBe(true);
+
+    // Once Alice opens a room, Bob detects her open lobby beacon too
+    const code = await aMgr.hostRoom();
+    await new Promise((r) => setTimeout(r, 150));
+
+    expect(bStore.getState().nearbyLobbies.some((l) => l.roomCode === code)).toBe(true);
+
+    await aMgr.leaveRoom();
+    await bMgr.stopBackgroundSniff();
+  });
+
+  it('syncs SET_READY checkmarks, resets them cleanly, and rehydrates stripped avatar images', async () => {
+    const hub = createInMemoryTransportHub();
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const bobStore = createTestStore('c_bob', 'Bob');
+    const fakeAvatar = 'data:image/png;base64,AAAA';
+    bobStore.getState().setProfile({ image: fakeAvatar });
+
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(code);
+    await flush();
+
+    // Avatar image is stripped from wire `players` but rehydrated from `participants` on client
+    const bobPlayerOnClient = bobStore.getState().snapshot?.players.find((p) => p.id === 'mp_c_bob');
+    expect(bobPlayerOnClient?.image).toBe(fakeAvatar);
+
+    // Bob marks himself ready
+    bobMgr.sendCommand({ type: 'SET_READY', ready: true });
+    await flush();
+    expect(hostStore.getState().participants.find((p) => p.clientId === 'c_bob')?.ready).toBe(true);
+    expect(bobStore.getState().participants.find((p) => p.clientId === 'c_bob')?.ready).toBe(true);
+
+    // Host resets all ready flags on start / return to setup
+    hostMgr.resetAllReady();
+    await flush();
+    expect(hostStore.getState().participants.find((p) => p.clientId === 'c_bob')?.ready).toBe(false);
+    expect(bobStore.getState().participants.find((p) => p.clientId === 'c_bob')?.ready).toBe(false);
+
+    await hostMgr.leaveRoom();
+    await bobMgr.leaveRoom();
+  });
+
+  it('keeps a rejoined player online on stale check after an earlier timeout', async () => {
+    const hub = createInMemoryTransportHub();
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const bobStore = createTestStore('c_bob', 'Bob');
+
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      heartbeatIntervalMs: 80,
+      peerOfflineTimeoutMs: 250,
+      disablePersistence: true,
+    });
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob_1'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(code);
+    await flush();
+
+    // Force an old timestamp in the host's participantLastSeen map
+    (hostMgr as unknown as { participantLastSeen: Map<string, number> }).participantLastSeen.set(
+      'c_bob',
+      Date.now() - 60_000
+    );
+
+    // Bob rejoins with a new peerId -> handleJoinRequest MUST refresh participantLastSeen
+    const bobRejoinStore = createTestStore('c_bob', 'Bob');
+    const bobRejoinMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob_2'),
+      store: bobRejoinStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+    await bobRejoinMgr.joinRoom(code);
+    await new Promise((r) => setTimeout(r, 150));
+
+    expect(hostStore.getState().participants.find((p) => p.clientId === 'c_bob')?.connected).toBe(true);
+
+    await hostMgr.leaveRoom();
+    await bobMgr.leaveRoom();
+    await bobRejoinMgr.leaveRoom();
+  });
+
+  it('converges split-brain hosts (higher-version and equal-version) to strictly one host and online roster', async () => {
+    const hub = createInMemoryTransportHub();
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const bobStore = createTestStore('c_bob', 'Bob');
+
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      heartbeatIntervalMs: 5000,
+      hostTimeoutMs: 5000,
+      disablePersistence: true,
+    });
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      heartbeatIntervalMs: 5000,
+      hostTimeoutMs: 5000,
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(code);
+    await flush();
+
+    // Case 1: equal-version split-brain (both think they are host at same version)
+    const baseSnap = hostStore.getState().snapshot!;
+    const bobCompetingEqual = {
+      ...baseSnap,
+      hostClientId: 'c_bob',
+      participants: baseSnap.participants.map((p) => ({
+        ...p,
+        isHost: p.clientId === 'c_bob',
+        connected: p.clientId === 'c_bob',
+      })),
+    };
+    bobStore.getState().setSessionState({
+      role: 'host',
+      hostClientId: 'c_bob',
+      participants: bobCompetingEqual.participants,
+      snapshot: bobCompetingEqual,
+    });
+
+    // Host receives equal-version snapshot from c_bob ('c_bob' < 'c_host' lexicographically) -> host steps down cleanly
+    (hostMgr as unknown as { handleIncomingSnapshot: (s: typeof baseSnap) => void }).handleIncomingSnapshot(
+      bobCompetingEqual
+    );
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(hostStore.getState().role).toBe('client');
+    expect(bobStore.getState().role).toBe('host');
+    expect(hostStore.getState().hostClientId).toBe('c_bob');
+    expect(bobStore.getState().hostClientId).toBe('c_bob');
+    expect(hostStore.getState().participants.filter((p) => p.isHost)).toHaveLength(1);
+    expect(bobStore.getState().participants.filter((p) => p.isHost)).toHaveLength(1);
+    expect(bobStore.getState().participants.every((p) => p.connected)).toBe(true);
+
+    // Case 2: higher-version snapshot from c_host forces c_bob to step down to client cleanly
+    const hostSnapHigher = {
+      ...bobStore.getState().snapshot!,
+      hostClientId: 'c_host',
+      version: bobStore.getState().snapshot!.version + 2,
+      participants: bobStore.getState().snapshot!.participants.map((p) => ({
+        ...p,
+        isHost: p.clientId === 'c_host',
+        connected: p.clientId === 'c_host',
+      })),
+    };
+    (bobMgr as unknown as { handleIncomingSnapshot: (s: typeof baseSnap) => void }).handleIncomingSnapshot(
+      hostSnapHigher
+    );
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(bobStore.getState().role).toBe('client');
+    expect(bobStore.getState().hostClientId).toBe('c_host');
+    expect(bobStore.getState().participants.filter((p) => p.isHost)).toHaveLength(1);
+
+    await hostMgr.leaveRoom();
+    await bobMgr.leaveRoom();
+  });
+
+  it('does not hijack host while client brokerCount is 0 or right after handleWakeOrOnline', async () => {
+    const hub = createInMemoryTransportHub();
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const bobStore = createTestStore('c_bob', 'Bob');
+
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      heartbeatIntervalMs: 5000,
+      hostTimeoutMs: 250,
+      disablePersistence: true,
+    });
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      heartbeatIntervalMs: 5000,
+      hostTimeoutMs: 250,
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(code);
+    await flush();
+
+    // Simulate client losing broker connection completely -> watchdog must NEVER promote client
+    bobStore.getState().setSessionState({ brokerCount: 0 });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(bobStore.getState().role).toBe('client');
+    expect(hostStore.getState().role).toBe('host');
+
+    // Simulate waking back online with stale lastHostHeartbeatAt -> grace window prevents hijack
+    (bobMgr as unknown as { lastHostHeartbeatAt: number }).lastHostHeartbeatAt = Date.now() - 10_000;
+    bobMgr.handleWakeOrOnline();
+    bobStore.getState().setSessionState({ brokerCount: 1 });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(bobStore.getState().role).toBe('client');
+    expect(hostStore.getState().role).toBe('host');
+
+    await hostMgr.leaveRoom();
+    await bobMgr.leaveRoom();
   });
 });

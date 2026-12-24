@@ -120,7 +120,8 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
       const resolvedName = (currentProfile.name || defaultPlayerName || '').trim().slice(0, 12);
       setNameInput(resolvedName);
 
-      if (useMultiplayerStore.getState().role === 'idle' && !autoEnteredRef.current) {
+      const st = useMultiplayerStore.getState();
+      if (st.role === 'idle' && st.status === 'idle' && !autoEnteredRef.current) {
         autoEnteredRef.current = true;
         onHostCreated?.();
         if (initialJoinCode) {
@@ -138,7 +139,8 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     } else {
       autoEnteredRef.current = false;
       if (dialog.open) dialog.close();
-      if (useMultiplayerStore.getState().role === 'idle') {
+      const st = useMultiplayerStore.getState();
+      if (st.role === 'idle' && st.status === 'idle') {
         void mpSession.stopNearbyScan();
       }
     }
@@ -292,7 +294,9 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               <p className="text-[11px] text-slate-400 font-bold uppercase tracking-widest leading-tight">
                 {role === 'idle'
                   ? t('Automatisch verbinden...')
-                  : `${t('Kamer')} ${roomCode || ''}`}
+                  : isOnline
+                  ? t('Verbonden')
+                  : t('Verbinden...')}
               </p>
             </div>
           </div>
@@ -371,182 +375,33 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               />
             </div>
 
-            {/* Compact Room Code + Share / QR / Lock Bar */}
-            <div className="rounded-2xl border border-white/10 bg-black/30 p-3 flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isOnline ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`} />
-                  <div className="min-w-0">
-                    <span className="font-mono text-2xl font-black tracking-[0.2em] text-white leading-none block">
-                      {roomCode || '----'}
-                    </span>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-                      {brokerCount === 0
-                        ? t('Server verbinden...')
-                        : isOnline
-                        ? locked
-                          ? t('Vergrendeld (auto-join uit)')
-                          : t('Open (auto-join aan)')
-                        : t('Verbinden...')}
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="relative inline-flex items-center">
-                    <button
-                      type="button"
-                      onClick={handleCopyInvite}
-                      aria-label={t('Kopieer uitnodigingslink')}
-                      className="min-w-[36px] min-h-[36px] rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
-                    >
-                      {copyStatus === 'copied' ? <Check size={16} className="text-emerald-400" /> : <Copy size={16} />}
-                    </button>
-                    <span
-                      role="status"
-                      className={`absolute -bottom-7 right-0 whitespace-nowrap rounded-md bg-slate-950 px-2 py-0.5 text-[10px] font-bold text-white border border-white/15 transition-opacity pointer-events-none ${
-                        copyAnnouncement ? 'opacity-100' : 'opacity-0'
-                      }`}
-                    >
-                      {copyAnnouncement}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowQr((v) => !v)}
-                    aria-label={t('QR-code')}
-                    className={`min-w-[36px] min-h-[36px] rounded-xl border flex items-center justify-center cursor-pointer ${
-                      showQr ? 'bg-white text-slate-950 border-white' : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
-                    }`}
-                  >
-                    <QrCode size={16} />
-                  </button>
-                  {role === 'host' && (
-                    <button
-                      type="button"
-                      onClick={() => mpSession.toggleLock()}
-                      aria-label={locked ? t('Ontgrendel tafel') : t('Vergrendel tafel')}
-                      className={`min-w-[36px] min-h-[36px] rounded-xl border flex items-center justify-center cursor-pointer ${
-                        locked ? 'bg-amber-500/25 border-amber-400/50 text-amber-300' : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
-                      }`}
-                    >
-                      {locked ? <Lock size={16} /> : <Unlock size={16} />}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {showQr && qrSvg && (
-                <div className="flex flex-col items-center gap-2 pt-2 border-t border-white/10">
-                  <div
-                    className="rounded-xl bg-white p-2 shadow-inner"
-                    dangerouslySetInnerHTML={{ __html: qrSvg }}
-                  />
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
-                    {t('Scan om direct mee te doen')}
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* Live Players List */}
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-black uppercase tracking-widest text-slate-400 flex items-center gap-1.5">
-                  <Users size={13} />
-                  {t('Spelers')} ({participants.length}/{MAX_MULTIPLAYER_PLAYERS})
+            {/* Clean Connection Status Pill (no room number clutter) */}
+            <div className="rounded-2xl border border-white/10 bg-black/30 px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isOnline ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'}`} />
+                <span className="text-xs font-black uppercase tracking-wider text-white truncate">
+                  {brokerCount === 0
+                    ? t('Server verbinden...')
+                    : isOnline
+                    ? `${t('Verbonden')} · ${participants.length} ${t('Spelers').toLowerCase()}`
+                    : t('Verbinden...')}
                 </span>
-                {brokerCount === 0 ? (
-                  <span className="text-[10px] font-bold text-amber-300 flex items-center gap-1 font-mono">
-                    <Wifi size={11} className="animate-pulse" />
-                    {t('Server verbinden...')}
-                  </span>
-                ) : nearbyStatus.wifiIpHash ? (
-                  <span className="text-[10px] font-bold text-emerald-300 flex items-center gap-1 font-mono">
-                    <Wifi size={11} />
-                    {t('Wi-Fi actief')} #{nearbyStatus.wifiIpHash.slice(-4)}
-                  </span>
-                ) : null}
               </div>
-
-              <div className="flex flex-col gap-1.5 max-h-48 overflow-y-auto pr-1">
-                {participants.map((p) => (
-                  <div
-                    key={p.playerId}
-                    className="flex items-center justify-between gap-2 rounded-xl bg-white/5 border border-white/10 px-3 py-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="relative shrink-0">
-                        <PlayerAvatar
-                          player={{
-                            id: p.playerId,
-                            name: p.name,
-                            hand: [],
-                            drinksTaken: 0,
-                            drinksDistributed: 0,
-                            adtjes: 0,
-                            isDealer: false,
-                            avatarColor: p.avatarColor,
-                            image: p.image,
-                          }}
-                          size="custom"
-                          className="w-8 h-8 text-xs"
-                          theme={theme}
-                        />
-                        <span
-                          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border border-slate-900 ${
-                            p.connected ? 'bg-emerald-400' : 'bg-slate-500'
-                          }`}
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-white truncate flex items-center gap-1.5">
-                          {p.name}
-                          {p.isHost && <Crown size={12} className="text-amber-400 shrink-0" />}
-                        </p>
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          {p.isGuest ? t('Gast (op host)') : p.connected ? t('Online') : t('Offline')}
-                        </p>
-                      </div>
-                    </div>
-                    {role === 'host' && !p.isHost && (
-                      <button
-                        type="button"
-                        onClick={() => (p.isGuest ? mpSession.removeGuest(p.playerId) : mpSession.kickParticipant(p.clientId))}
-                        aria-label={`${t('Verwijder')} ${p.name}`}
-                        className="p-2 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer shrink-0"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              {role === 'host' && participants.length < MAX_MULTIPLAYER_PLAYERS && (
-                <div className="flex items-center gap-2 pt-0.5">
-                  <input
-                    type="text"
-                    value={guestNameInput}
-                    onChange={(e) => setGuestNameInput(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && handleAddGuest()}
-                    maxLength={12}
-                    placeholder={t('Gast toevoegen (lege batterij)...')}
-                    className="flex-1 min-w-0 rounded-xl bg-black/40 border border-white/15 px-3 py-2 text-xs font-bold text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
-                  />
-                  <button
-                    type="button"
-                    disabled={!guestNameInput.trim()}
-                    onClick={handleAddGuest}
-                    aria-label={t('Gast toevoegen')}
-                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-white disabled:opacity-40 cursor-pointer shrink-0 flex items-center gap-1 text-xs font-bold"
-                  >
-                    <UserPlus size={14} />
-                  </button>
-                </div>
+              {role === 'host' && (
+                <button
+                  type="button"
+                  onClick={() => mpSession.toggleLock()}
+                  aria-label={locked ? t('Ontgrendel tafel') : t('Vergrendel tafel')}
+                  className={`min-w-[34px] min-h-[34px] rounded-xl border flex items-center justify-center cursor-pointer shrink-0 ${
+                    locked ? 'bg-amber-500/25 border-amber-400/50 text-amber-300' : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
+                  }`}
+                >
+                  {locked ? <Lock size={15} /> : <Unlock size={15} />}
+                </button>
               )}
             </div>
 
-            {/* Other nearby tables surfaced directly for 1-tap switch */}
+            {/* Other nearby tables surfaced directly for 1-tap switch (no room code shown) */}
             {otherNearbyLobbies.length > 0 && (
               <div className="flex flex-col gap-1.5 rounded-2xl border border-emerald-400/25 bg-emerald-500/10 p-2.5">
                 <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300 px-1">
@@ -561,7 +416,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                     className="w-full flex items-center justify-between rounded-xl bg-black/30 hover:bg-black/45 border border-white/10 px-3 py-2 text-left text-xs disabled:opacity-50 cursor-pointer"
                   >
                     <span className="font-bold text-white truncate">
-                      {lobby.hostName} ({lobby.roomCode})
+                      {lobby.hostName}
                     </span>
                     <span className="font-black uppercase text-emerald-300 shrink-0">
                       {lobby.playerCount}/{lobby.maxPlayers} · {t('Deelnemen')}
@@ -571,44 +426,68 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </div>
             )}
 
-            {/* Primary Start Action — ANY connected player can start once >=2 players are in! */}
-            {participants.length >= 2 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onStartMultiplayerGame();
-                  dialogRef.current?.close();
-                }}
-                className={`w-full py-3.5 font-black text-sm uppercase tracking-widest flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all ${
-                  isMetro
-                    ? 'bg-[var(--theme-accent,#fb7185)] text-slate-950 border-2 border-white shadow-[4px_4px_0_rgba(0,0,0,0.9)]'
-                    : isBeer
-                    ? 'rounded-2xl bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 shadow-lg'
-                    : 'rounded-2xl bg-gradient-to-r from-emerald-500 to-emerald-600 text-white shadow-lg'
-                }`}
-              >
-                <Play size={18} fill="currentColor" />
-                {t('Start Multiplayer')}
-              </button>
-            ) : (
-              <div className="w-full py-3 px-4 rounded-2xl bg-white/5 border border-white/10 text-center text-xs font-bold text-slate-300 animate-pulse">
-                {t('Open Multiplayer op een andere telefoon om samen te spelen')}
-              </div>
-            )}
-
-            {/* Collapsible Code / Switch Table / 4G Nearby */}
+            {/* Collapsible Invite / Manual fallback (room code tucked away here) */}
             <div className="rounded-xl border border-white/10 bg-black/20 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setShowMoreOptions((v) => !v)}
-                className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-slate-400 hover:text-white cursor-pointer"
+                className="w-full px-3 py-2.5 flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-slate-400 hover:text-white cursor-pointer"
               >
-                <span>{t('Code / Andere tafel / 4G')}</span>
+                <span>{t('Uitnodigen / Handmatig')}</span>
                 {showMoreOptions ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </button>
 
               {showMoreOptions && (
-                <div className="px-3 pb-3 pt-1 flex flex-col gap-2.5 border-t border-white/10">
+                <div className="px-3 pb-3 pt-2 flex flex-col gap-2.5 border-t border-white/10">
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-black/30 border border-white/10 px-3 py-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      {t('Kamercode')}:{' '}
+                      <span className="font-mono font-black tracking-[0.2em] text-white">{roomCode || '----'}</span>
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="relative inline-flex items-center">
+                        <button
+                          type="button"
+                          onClick={handleCopyInvite}
+                          aria-label={t('Kopieer uitnodigingslink')}
+                          className="min-w-[34px] min-h-[34px] rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white cursor-pointer"
+                        >
+                          {copyStatus === 'copied' ? <Check size={15} className="text-emerald-400" /> : <Copy size={15} />}
+                        </button>
+                        <span
+                          role="status"
+                          className={`absolute -bottom-7 right-0 whitespace-nowrap rounded-md bg-slate-950 px-2 py-0.5 text-[10px] font-bold text-white border border-white/15 transition-opacity pointer-events-none ${
+                            copyAnnouncement ? 'opacity-100' : 'opacity-0'
+                          }`}
+                        >
+                          {copyAnnouncement}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowQr((v) => !v)}
+                        aria-label={t('QR-code')}
+                        className={`min-w-[34px] min-h-[34px] rounded-xl border flex items-center justify-center cursor-pointer ${
+                          showQr ? 'bg-white text-slate-950 border-white' : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
+                        }`}
+                      >
+                        <QrCode size={15} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {showQr && qrSvg && (
+                    <div className="flex flex-col items-center gap-2 py-2">
+                      <div
+                        className="rounded-xl bg-white p-2 shadow-inner"
+                        dangerouslySetInnerHTML={{ __html: qrSvg }}
+                      />
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                        {t('Scan om direct mee te doen')}
+                      </p>
+                    </div>
+                  )}
+
                   <div className="flex items-center gap-2">
                     <input
                       type="text"

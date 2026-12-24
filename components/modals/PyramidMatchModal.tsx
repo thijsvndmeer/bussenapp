@@ -27,6 +27,7 @@ export interface PyramidMatchModalProps {
   alwaysShowTargets?: boolean;
   requireTargetSelection?: boolean;
   canDismiss?: boolean;
+  localPlayerId?: string | null;
 }
 
 export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
@@ -43,6 +44,7 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
   alwaysShowTargets = false,
   requireTargetSelection = false,
   canDismiss = true,
+  localPlayerId,
 }) => {
   const [draggedPlayerId, setDraggedPlayerId] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -50,6 +52,9 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
   const [hoveredTargetId, setHoveredTargetId] = useState<string | null>(null);
   const [selfHoldProgress, setSelfHoldProgress] = useState<number>(0);
   const [isSelfHoldComplete, setIsSelfHoldComplete] = useState<boolean>(false);
+  const [selectedSourceId, setSelectedSourceId] = useState<string | null>(
+    pendingMatches?.matches[0]?.player.id ?? null
+  );
 
   const initialMatchesRef = useRef(pendingMatches?.matches ?? []);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -138,10 +143,18 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
     setHoveredTargetId(null);
     hoveredTargetIdRef.current = null;
     initialMatchesRef.current = pendingMatches?.matches ?? [];
+    setSelectedSourceId(pendingMatches?.matches[0]?.player.id ?? null);
   }, [pendingMatches?.card?.id]);
 
+  useEffect(() => {
+    if (!pendingMatches || pendingMatches.matches.length === 0) return;
+    if (!pendingMatches.matches.some((m) => m.player.id === selectedSourceId)) {
+      setSelectedSourceId(pendingMatches.matches[0].player.id);
+    }
+  }, [matchIdsKey, selectedSourceId]);
+
   const safeDismiss = () => {
-    if (!canDismiss || requireTargetSelection) return;
+    if (!canDismiss) return;
     if (Date.now() - mountTimeRef.current < 400) return;
     onDismiss();
   };
@@ -284,6 +297,7 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
           }
         } else {
           if (requireTargetSelection) {
+            setSelectedSourceId(playerId);
             triggerHaptic('tick');
           } else {
             onResolveMatch(playerId);
@@ -312,6 +326,13 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
   const calmAccent = calmAccentColor || 'var(--theme-accent, #fb7185)';
 
   const getMatchersText = () => {
+    if (
+      alwaysShowTargets &&
+      pendingMatches.matches.length === 1 &&
+      (!localPlayerId || pendingMatches.matches[0].player.id === localPlayerId)
+    ) {
+      return t("Jij hebt deze kaart");
+    }
     const names = initialMatches.map((m) => m.player.name);
     if (names.length === 0) return '';
     if (names.length === 1) {
@@ -324,6 +345,8 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
   };
 
   const potentialTargets = players.filter((p) => !p.isEliminated);
+  const activeSourceMatch =
+    pendingMatches.matches.find((m) => m.player.id === selectedSourceId) ?? pendingMatches.matches[0];
   const isDraggingActive = !!draggedPlayerId;
   const showTargets = isDraggingActive || alwaysShowTargets;
   const draggingPlayer = draggedPlayerId ? players.find((p) => p.id === draggedPlayerId) : null;
@@ -703,65 +726,162 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
             </div>
 
             <div className="p-4">
-              <div className="flex items-center justify-between mb-3 px-2">
-                <span className={getInstructionClasses()}>
-                  {t("Sleep of tik om uit te delen")}
-                </span>
-              </div>
-
-              <div className="flex flex-nowrap justify-center items-center gap-3 sm:gap-4 relative w-full py-1 overflow-hidden">
-                {pendingMatches.matches.map((m) => {
-                  const isThisDragged = draggedPlayerId === m.player.id;
-
-                  return (
-                    <div
-                      key={m.player.id}
-                      ref={(el) => {
-                        if (el) {
-                          itemRefs.current.set(m.player.id, el);
-                        } else {
-                          itemRefs.current.delete(m.player.id);
-                        }
-                      }}
-                      onPointerDown={(e) => handlePointerDown(e, m.player.id)}
-                      className={`group relative flex flex-col items-center gap-1.5 p-1 rounded-2xl select-none touch-none cursor-grab active:cursor-grabbing shrink-0 min-w-[64px] sm:min-w-[76px] ${
-                        isThisDragged ? 'opacity-20 scale-95' : ''
-                      }`}
-                    >
-                      <div className="relative">
-                        <div
-                          className={`w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center overflow-hidden shadow-lg group-hover:scale-105 group-active:scale-95 transition-all pointer-events-none ${getMatcherAvatarFrameClasses()}`}
-                        >
-                          <PlayerAvatar
-                            player={m.player}
-                            size="custom"
-                            showBorder={false}
-                            theme={theme}
-                            className="w-full h-full text-xl sm:text-2xl"
-                          />
-                        </div>
-
-                        {m.count > 1 && (
-                          <div
-                            className={`absolute -top-1 -right-1 pointer-events-none z-10 ${getMultiplierBadgeClasses()}`}
-                          >
-                            {m.count}x
-                          </div>
-                        )}
-                      </div>
-
-                      <span className={getPlayerNameClasses()}>
-                        {m.player.name}
+              {alwaysShowTargets ? (
+                <>
+                  <div className="flex items-center justify-between mb-3 px-1 gap-2">
+                    <span className={getInstructionClasses()}>
+                      {t("Tik op wie moet drinken")}
+                    </span>
+                    {activeSourceMatch && activeSourceMatch.count > 1 && (
+                      <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200 shrink-0">
+                        {activeSourceMatch.count}x
                       </span>
+                    )}
+                  </div>
+
+                  {pendingMatches.matches.length > 1 && (
+                    <div className="flex flex-wrap justify-center gap-1.5 mb-3">
+                      {pendingMatches.matches.map((m) => {
+                        const isSelected = activeSourceMatch?.player.id === m.player.id;
+                        return (
+                          <button
+                            key={m.player.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedSourceId(m.player.id);
+                              triggerHaptic('tick');
+                            }}
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
+                                : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                            }`}
+                          >
+                            {m.player.name}
+                            {m.count > 1 ? ` (${m.count}x)` : ''}
+                          </button>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
+                  )}
+
+                  <div className="flex flex-wrap justify-center gap-2 py-1">
+                    {potentialTargets
+                      .filter((p) => p.id !== activeSourceMatch?.player.id)
+                      .map((p, _idx, filteredList) => {
+                      const targetCount = filteredList.length;
+                      let sizeClass = 'w-12 h-12 text-base';
+                      let textClass = 'text-[10px] max-w-[54px]';
+
+                      if (targetCount <= 2) {
+                        sizeClass = 'w-16 h-16 text-2xl';
+                        textClass = 'text-xs max-w-[72px]';
+                      } else if (targetCount <= 4) {
+                        sizeClass = 'w-14 h-14 text-xl';
+                        textClass = 'text-[11px] max-w-[60px]';
+                      }
+
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          data-target-player-id={p.id}
+                          onClick={() => {
+                            if (activeSourceMatch) {
+                              onResolveMatch(activeSourceMatch.player.id, p.id);
+                            }
+                          }}
+                          className="flex flex-col items-center gap-1 shrink-0 transition-all duration-150 cursor-pointer relative bg-white/5 hover:bg-white/15 border border-white/15 rounded-2xl p-2 active:scale-95"
+                        >
+                          <span className="absolute -top-1.5 -right-1.5 z-10 rounded-full bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.5 leading-none shadow-md pointer-events-none">
+                            +{pendingMatches.sips}
+                          </span>
+                          <div
+                            className={`${sizeClass} relative flex items-center justify-center overflow-visible shadow-lg pointer-events-none ${getTargetAvatarFrameClasses(
+                              false,
+                              false
+                            )}`}
+                          >
+                            <PlayerAvatar
+                              player={p}
+                              size="custom"
+                              showBorder={false}
+                              theme={theme}
+                              className="w-full h-full"
+                            />
+                          </div>
+                          <span className={`${textClass} truncate pointer-events-none ${getTargetNameClasses(false)}`}>
+                            {p.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between mb-3 px-2">
+                    <span className={getInstructionClasses()}>
+                      {t("Sleep of tik om uit te delen")}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-nowrap justify-center items-center gap-3 sm:gap-4 relative w-full py-1 overflow-hidden">
+                    {pendingMatches.matches.map((m) => {
+                      const isThisDragged = draggedPlayerId === m.player.id;
+
+                      return (
+                        <div
+                          key={m.player.id}
+                          ref={(el) => {
+                            if (el) {
+                              itemRefs.current.set(m.player.id, el);
+                            } else {
+                              itemRefs.current.delete(m.player.id);
+                            }
+                          }}
+                          onPointerDown={(e) => handlePointerDown(e, m.player.id)}
+                          className={`group relative flex flex-col items-center gap-1.5 p-1.5 rounded-2xl select-none touch-none cursor-grab active:cursor-grabbing shrink-0 min-w-[64px] sm:min-w-[76px] transition-all ${
+                            isThisDragged ? 'opacity-20 scale-95' : ''
+                          }`}
+                        >
+                          <div className="relative">
+                            <div
+                              className={`w-14 h-14 sm:w-16 sm:h-16 flex items-center justify-center overflow-hidden shadow-lg group-hover:scale-105 group-active:scale-95 transition-all pointer-events-none ${getMatcherAvatarFrameClasses()}`}
+                            >
+                              <PlayerAvatar
+                                player={m.player}
+                                size="custom"
+                                showBorder={false}
+                                theme={theme}
+                                className="w-full h-full text-xl sm:text-2xl"
+                              />
+                            </div>
+
+                            {m.count > 1 && (
+                              <div
+                                className={`absolute -top-1 -right-1 pointer-events-none z-10 ${getMultiplierBadgeClasses()}`}
+                              >
+                                {m.count}x
+                              </div>
+                            )}
+                          </div>
+
+                          <span className={getPlayerNameClasses()}>
+                            {m.player.name}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Victims Dock */}
+        {/* Victims Dock (single-player drag mode only) */}
+        {!alwaysShowTargets && (
         <div
           onClick={() => {
             if (!showTargets && !isDraggingActive) {
@@ -810,17 +930,12 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
                     <div
                       key={p.id}
                       data-target-player-id={p.id}
-                      onClick={() => {
-                        if (!isDraggingActive && alwaysShowTargets && pendingMatches.matches.length === 1) {
-                          onResolveMatch(pendingMatches.matches[0].player.id, p.id);
-                        }
-                      }}
                       className={`flex flex-col items-center gap-1.5 shrink-0 transition-all duration-200 cursor-pointer relative ${
                         isEffectivelyHovered
                           ? 'scale-125 -translate-y-2 z-10'
                           : isSource
                           ? 'scale-100 opacity-50 grayscale'
-                          : 'scale-100 opacity-90'
+                          : 'scale-100 opacity-95'
                       }`}
                     >
                       <div
@@ -856,6 +971,7 @@ export const PyramidMatchModal: React.FC<PyramidMatchModalProps> = ({
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* Floating Drag Avatar Ghost */}

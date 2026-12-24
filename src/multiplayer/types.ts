@@ -3,13 +3,13 @@ import { Card, CardStyle, GamePhase, Player, RoundStep } from '../../types';
 export const MAX_MULTIPLAYER_PLAYERS = 12;
 export const MULTIPLAYER_APP_ID = 'com.bussen.app.mp.v1';
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-export const HOST_HEARTBEAT_INTERVAL_MS = 2500;
-export const HOST_TIMEOUT_MS = 12000;
-export const PEER_OFFLINE_TIMEOUT_MS = 25000;
+export const HOST_HEARTBEAT_INTERVAL_MS = 3500;
+export const HOST_TIMEOUT_MS = 25000;
+export const PEER_OFFLINE_TIMEOUT_MS = 35000;
 export const BEACON_BROADCAST_INTERVAL_MS = 2000;
 export const BEACON_STALE_MS = 10000;
 export const SESSION_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
-export const MAX_AVATAR_IMAGE_BYTES = 32 * 1024;
+export const MAX_AVATAR_IMAGE_BYTES = 16 * 1024;
 
 export type MultiplayerRole = 'idle' | 'host' | 'client';
 export type ConnectionStatus = 'idle' | 'scanning' | 'connecting' | 'connected' | 'reconnecting' | 'error';
@@ -30,6 +30,7 @@ export interface RoomParticipant {
   isHost: boolean;
   isGuest: boolean;
   connected: boolean;
+  ready?: boolean;
   joinedAt: number;
   lastSeenAt: number;
 }
@@ -168,6 +169,7 @@ export interface SyncedGameSnapshot {
 export type MultiplayerCommand =
   | { type: 'JOIN_REQUEST'; profile: PlayerProfile; roomSecret?: string }
   | { type: 'UPDATE_PROFILE'; profile: Pick<PlayerProfile, 'name' | 'avatarColor' | 'image'> }
+  | { type: 'SET_READY'; ready: boolean }
   | { type: 'LEAVE' }
   | { type: 'START_GAME' }
   | { type: 'ROUND_GUESS'; guess: string }
@@ -175,7 +177,7 @@ export type MultiplayerCommand =
   | { type: 'ROUND_NEXT_PLAYER' }
   | { type: 'PYRAMID_DOUBLE_SELECT'; rowIndex: number; cardIndex: number }
   | { type: 'PYRAMID_REVEAL'; rowIndex: number; cardIndex: number }
-  | { type: 'PYRAMID_RESOLVE_MATCH'; sourcePlayerId: string; targetPlayerId?: string }
+  | { type: 'PYRAMID_RESOLVE_MATCH'; sourcePlayerId: string; targetPlayerId?: string; cardId?: string }
   | { type: 'PYRAMID_DISMISS_MATCH' }
   | { type: 'PROCEED_TO_BUS' }
   | { type: 'SHARED_BUS_SELECT'; partnerId: string | null }
@@ -244,6 +246,29 @@ export const generateClientId = (): string =>
 
 export const normalizeRoomCode = (raw: string): string =>
   raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+
+export const parseJoinPayload = (raw: string): { code: string; secret?: string } | null => {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    const join = url.searchParams.get('join');
+    if (join) {
+      const code = normalizeRoomCode(join);
+      if (code.length >= 4) {
+        const secret = url.searchParams.get('s') || undefined;
+        return { code, secret };
+      }
+    }
+  } catch {
+    // Not a URL; fall through to raw room code parsing
+  }
+  const code = normalizeRoomCode(trimmed);
+  if (code.length >= 4 && code.length <= 6 && trimmed.length <= 12) {
+    return { code };
+  }
+  return null;
+};
 
 export const sanitizeAvatarImage = (image?: string): string | undefined => {
   if (!image) return undefined;

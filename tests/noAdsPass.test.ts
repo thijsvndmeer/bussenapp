@@ -100,12 +100,31 @@ describe('No More Ads Pass (€2.99)', () => {
     expect(appContent).toContain("const showedAd = await showInterstitialAd('QUIT')");
     expect(appContent).toContain('recordIntrusiveAdAndCheckPromo(hasNoAdsPass)');
 
-    // Promotions: More Settings, Setup header pill, video unlock modal, and NoAdsPromoModal
+    // Promotions: More Settings, Setup header pill, video unlock modal, and Premium paywall
     expect(appContent).toContain('NoAdsPromoModal');
-    expect(appContent).toContain('Of verwijder alle reclame');
-    expect(appContent).toContain('Ontgrendel voor');
-    expect(appContent).toContain('Geen reclame');
+    expect(appContent).toContain('Of ga voor Premium');
+    expect(appContent).toContain('Ontgrendel Premium');
+    expect(appContent).toContain('t("Premium")');
     expect(modalContent).toContain('Aankoop herstellen');
-    expect(modalContent).toContain('Geen Reclame Actief!');
+    expect(modalContent).toContain('Premium Actief!');
+    expect(modalContent).toContain('Ontgrendel Premium');
+
+    // Premium themes (Soda / Bus) and card styles (Neon / Classic)
+    expect(appContent).toContain('const PREMIUM_THEMES = new Set<UITheme>([UITheme.BEER, UITheme.METRO])');
+    expect(appContent).toContain('const PREMIUM_CARD_STYLES = new Set<CardStyle>([CardStyle.NEON, CardStyle.CLASSIC])');
+    expect(appContent).toContain('if (isPremiumTheme) {');
+    expect(appContent).toContain('if (isPremiumStyle) {');
+
+    // Online Multiplayer button sits below Card Styles in More Settings
+    const cardStylesIdx = appContent.indexOf('t("Kaartstijl")');
+    const mpSectionIdx = appContent.indexOf('t("Online Multiplayer")');
+    expect(cardStylesIdx).toBeGreaterThan(-1);
+    expect(mpSectionIdx).toBeGreaterThan(cardStylesIdx);
+
+    // Modern (white) card style is default, migrates non-Premium saved styles, and is freely selectable
+    expect(appContent).toContain('cardStyle: CardStyle.MODERN');
+    expect(appContent).toContain('!ownsPremium && PREMIUM_CARD_STYLES.has(parsed.cardStyle)');
+    expect(appContent).toContain('const isFreeDefaultStyle = style === CardStyle.MODERN');
+    expect(appContent).toContain('previewDeckStyle === CardStyle.MODERN || previewDeckStyle === CardStyle.GALAXY || hasNoAdsPass');
   });
 });

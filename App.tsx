@@ -7,7 +7,7 @@ import PlayingCard from './components/PlayingCard';
 import SettingsPanel from './components/SettingsPanel';
 import { PlayerList } from './components/PlayerList';
 import MetroBackgroundAnimated from './components/MetroBackground';
-import { Users, CupSoda, Play, Settings, Check, X, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Trophy, ArrowLeft, ArrowRight, Shield, ThumbsUp, ThumbsDown, Sparkles, Camera as CameraIcon, Zap, Skull, HeartPulse, BusFront, Bus, Image as ImageIcon, ArrowUpDown, GripVertical, Pencil, Plus, Trash2, RotateCcw, Video, Eye, Clapperboard, RefreshCw, Pipette, Minimize2, Maximize2, Equal, Shuffle, Target, Lock, Star, Gift, Crown, Radio } from 'lucide-react';
+import { Users, CupSoda, Play, Settings, Check, X, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Trophy, ArrowLeft, ArrowRight, Shield, ThumbsUp, ThumbsDown, Sparkles, Camera as CameraIcon, Zap, Skull, HeartPulse, BusFront, Bus, Image as ImageIcon, ArrowUpDown, GripVertical, Pencil, Plus, Trash2, RotateCcw, Video, Eye, Clapperboard, RefreshCw, Pipette, Minimize2, Maximize2, Equal, Shuffle, Target, Lock, Star, Gift, Crown, Radio, Wifi, Copy } from 'lucide-react';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { AdMob, RewardAdOptions, AdMobRewardItem, AdOptions, AdLoadInfo } from '@capacitor-community/admob';
 import { StatusBar } from '@capacitor/status-bar';
@@ -39,22 +39,25 @@ import { SlideMenuModal } from './components/modals/SlideMenuModal';
 import { PyramidMatchModal } from './components/modals/PyramidMatchModal';
 import { GalaxyCelebrationModal } from './components/modals/GalaxyCelebrationModal';
 import { NoAdsPromoModal } from './components/modals/NoAdsPromoModal';
-import { MultiplayerModal } from './components/multiplayer/MultiplayerModal';
-import { MultiplayerStatusBar } from './components/multiplayer/MultiplayerStatusBar';
+import { MultiplayerInlineControls } from './components/multiplayer/MultiplayerInlineControls';
+import { MultiplayerHeaderIcon, MultiplayerStatusBar } from './components/multiplayer/MultiplayerStatusBar';
+import { BusWinOverlay } from './components/BusWinOverlay';
 import { OwnHandDock } from './components/multiplayer/OwnHandDock';
 import { MultiplayerPlayerList } from './components/multiplayer/MultiplayerPlayerList';
 import { SipAnnouncementOverlay } from './components/multiplayer/SipAnnouncementOverlay';
 import { useMultiplayerStore } from './src/multiplayer/useMultiplayerStore';
 import { mpSession } from './src/multiplayer/sessionManager';
 import {
+  TAKEOVER_OFFER_DELAY_MS,
   canClientControlPlayer,
   canLocalPhoneActInBus,
   canLocalPhoneActInRound,
   canLocalPhoneFlipPyramid,
   canLocalPhoneSelectSharedBus,
   filterPendingMatchesForPhone,
+  shouldAutoTakeoverActors,
 } from './src/multiplayer/authority';
-import { BusTransitionSync, MultiplayerCommand, SyncedGameSnapshot, normalizeRoomCode } from './src/multiplayer/types';
+import { BusTransitionSync, MultiplayerCommand, SipAnnouncementEvent, SyncedGameSnapshot, normalizeRoomCode } from './src/multiplayer/types';
 import { AnimatedPartyBus } from './components/AnimatedPartyBus';
 import { ScrollIndicatorContainer, getThemeScrollColors } from './src/components/ui/ScrollIndicatorContainer';
 import {
@@ -162,6 +165,8 @@ const PYRAMID_INSTRUCTIONS_COLLAPSED_KEY = 'bus-app-pyramid-instructions-collaps
 const BUS_INSTRUCTIONS_COLLAPSED_KEY = 'bus-app-bus-instructions-collapsed-v1';
 const GAME_SETTINGS_KEY = 'bus-app-game-settings-v1';
 const GALAXY_UNLOCKED_KEY = 'bus-app-galaxy-unlocked-v1';
+const PREMIUM_THEMES = new Set<UITheme>([UITheme.BEER, UITheme.METRO]);
+const PREMIUM_CARD_STYLES = new Set<CardStyle>([CardStyle.NEON, CardStyle.CLASSIC]);
 const AVATAR_COLORS = [
   '#e11d48', // rose
   '#f97316', // orange
@@ -326,81 +331,6 @@ const BusTransitionOverlay: React.FC<{
           </div>
         </div>
       </div>
-    </div>
-  );
-};
-const BusWinOverlay: React.FC<{
-  busPassengers: Player[];
-  busCardsLength: number;
-  busLengthSetting: number;
-  busAttempts: number;
-  busSipsTaken: number;
-  theme: UITheme;
-  lang: string;
-  t: (key: string) => string;
-}> = ({ busPassengers, busCardsLength, busLengthSetting, busAttempts, busSipsTaken, theme, lang, t }) => {
-  const busCardTotal = busCardsLength > 0 ? busCardsLength : (busLengthSetting || 5);
-  const firstTryChance = Math.round(Math.pow(0.71, Math.max(1, busCardTotal - 1)) * 100);
-  const isFirstTry = busAttempts <= 1 && busSipsTaken === 0;
-  const isDuo = busPassengers.length >= 2;
-
-  return (
-    <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center px-6 pb-28 pt-8 z-[90] gap-5 sm:gap-7 max-w-2xl mx-auto">
-      {/* Top Text - Above Bus */}
-      <div className="w-full text-center animate-[fadeInText_1.2s_ease-out_1.95s_forwards] opacity-0 shrink-0">
-        <h2 className="text-3xl sm:text-5xl md:text-6xl font-black text-white tracking-tight drop-shadow-lg leading-tight">
-          {isDuo ? t("Jullie mogen uit de bus! 🎉") : t("Je mag uit de bus! 🎉")}
-        </h2>
-      </div>
-
-      {/* Center Stage: Bus drives in, players dismount & stay, bus drives away */}
-      <div className="relative w-full shrink-0 flex items-center justify-center py-1">
-        <AnimatedPartyBus
-          passengers={busPassengers}
-          destinationText={busPassengers[0]?.name || t("DE BUS")}
-          isWinExit={true}
-          theme={theme}
-        />
-        {busPassengers.length > 0 && (
-          <div className="absolute inset-0 flex items-center justify-center gap-5 sm:gap-7 z-30 pointer-events-none">
-            {busPassengers.slice(0, 2).map((p, idx) => (
-              <div key={p.id || idx} className="animate-bus-player-dismount flex flex-col items-center gap-2">
-                <PlayerAvatar
-                  player={p}
-                  size="custom"
-                  glow={false}
-                  theme={theme}
-                  className={isDuo ? 'w-20 h-20 sm:w-24 sm:h-24 text-3xl sm:text-4xl drop-shadow-[0_14px_28px_rgba(0,0,0,0.65)]' : 'w-24 h-24 sm:w-28 sm:h-28 text-4xl sm:text-5xl drop-shadow-[0_14px_28px_rgba(0,0,0,0.65)]'}
-                />
-                <span className="text-sm sm:text-base font-black text-white tracking-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
-                  {p.name}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Bottom Text - Below Bus */}
-      {busPassengers.length > 0 && (
-        <div className="w-full text-center animate-[fadeInText_1.2s_ease-out_3.15s_forwards] opacity-0 shrink-0 px-2 sm:px-4">
-          <p className="text-xl sm:text-2xl md:text-3xl lg:text-4xl text-slate-100 font-bold drop-shadow-xl mx-auto max-w-2xl sm:max-w-3xl leading-snug tracking-tight">
-            {isFirstTry ? (
-              lang === 'en' ? (
-                <>Well done, you got out on the first try! The chance of that happening is approximately <span className="text-emerald-400 font-black text-3xl sm:text-4xl md:text-5xl mx-1.5 inline-block">{firstTryChance}%</span> <span className="text-emerald-400 font-bold text-2xl sm:text-3xl md:text-4xl ml-1">;)</span></>
-              ) : (
-                <>Goed gedaan, {isDuo ? 'jullie zijn' : 'je bent'} er in één keer uitgekomen! De kans dat dit gebeurt is ongeveer <span className="text-emerald-400 font-black text-3xl sm:text-4xl md:text-5xl mx-1.5 inline-block">{firstTryChance}%</span> <span className="text-emerald-400 font-bold text-2xl sm:text-3xl md:text-4xl ml-1">;)</span></>
-              )
-            ) : (
-              lang === 'en' ? (
-                <>Double check if <span className="text-white font-black mx-1 underline decoration-emerald-500 underline-offset-4 decoration-2 sm:decoration-4">{busPassengers.map(p => p.name).join(' & ')}</span> really drank <span className="text-emerald-400 font-black text-3xl sm:text-4xl md:text-5xl mx-1.5 inline-block">{busSipsTaken}</span> {busSipsTaken === 1 ? 'sip' : 'sips'} <span className="text-emerald-400 font-bold text-2xl sm:text-3xl md:text-4xl ml-1">;)</span></>
-              ) : (
-                <>Controleer nog even of <span className="text-white font-black mx-1 underline decoration-emerald-500 underline-offset-4 decoration-2 sm:decoration-4">{busPassengers.map(p => p.name).join(' & ')}</span> echt <span className="text-emerald-400 font-black text-3xl sm:text-4xl md:text-5xl mx-1.5 inline-block">{busSipsTaken}</span> {busSipsTaken === 1 ? 'slok' : 'slokken'} {busPassengers.length > 1 ? 'hebben' : 'heeft'} gedronken <span className="text-emerald-400 font-bold text-2xl sm:text-3xl md:text-4xl ml-1">;)</span></>
-              )
-            )}
-          </p>
-        </div>
-      )}
     </div>
   );
 };
@@ -828,9 +758,13 @@ const App: React.FC = () => {
       const saved = localStorage.getItem(GAME_SETTINGS_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
-        // Migration: CREATIVE/NEON_GLASS -> NEON
+        const ownsPremium = getCachedNoAdsOwned();
+        // Migration: CREATIVE/NEON_GLASS -> NEON (or MODERN when non-Premium)
         if (parsed.cardStyle === 'CREATIVE' || parsed.cardStyle === 'NEON_GLASS') {
-          parsed.cardStyle = CardStyle.NEON;
+          parsed.cardStyle = ownsPremium ? CardStyle.NEON : CardStyle.MODERN;
+        }
+        if (!parsed.cardStyle || (!ownsPremium && PREMIUM_CARD_STYLES.has(parsed.cardStyle))) {
+          parsed.cardStyle = CardStyle.MODERN;
         }
         // Merge to ensure new settings get defaults
         return { ...defaultSettings, ...parsed };
@@ -842,7 +776,7 @@ const App: React.FC = () => {
   });
   // Guarantee settings are immediately persisted to localStorage on every change
   useEffect(() => {
-    if (!storageAvailable) return;
+    if (!storageAvailable || useMultiplayerStore.getState().role === 'client') return;
     try {
       localStorage.setItem(GAME_SETTINGS_KEY, JSON.stringify(settings));
     } catch (e) {
@@ -904,7 +838,7 @@ const App: React.FC = () => {
                   className="w-full py-3 px-4 rounded-2xl border border-amber-400/40 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 font-black text-xs uppercase tracking-wider transition-all active:scale-95 flex items-center justify-center gap-2 no-calm-override cursor-pointer"
                 >
                   <Crown size={14} className="text-amber-300 shrink-0" />
-                  <span>{t("Of verwijder alle reclame")} • {noAdsPrice}</span>
+                  <span>{t("Of ga voor Premium")} • {noAdsPrice}</span>
                 </button>
               )}
               <button
@@ -1031,21 +965,38 @@ const App: React.FC = () => {
 
   // --- MULTIPLAYER STATE ---
   const mpRole = useMultiplayerStore(s => s.role);
+  const mpStatus = useMultiplayerStore(s => s.status);
+  const mpRoomCode = useMultiplayerStore(s => s.roomCode);
+  const mpBrokerCount = useMultiplayerStore(s => s.brokerCount);
+  const mpError = useMultiplayerStore(s => s.error);
   const mpHostClientId = useMultiplayerStore(s => s.hostClientId);
   const mpParticipants = useMultiplayerStore(s => s.participants);
   const mpLocalPlayerId = useMultiplayerStore(s => s.localPlayerId);
   const mpTakeoverActive = useMultiplayerStore(s => s.hostTakeoverActive);
+  const [mpOptimisticReady, setMpOptimisticReady] = useState<boolean | null>(null);
+  const [mpRemoteActionIdle, setMpRemoteActionIdle] = useState(false);
   const mpClientId = useMultiplayerStore(s => s.profile.clientId);
   const mpNearbyDevices = useMultiplayerStore(s => s.nearbyDevices);
   const mpNearbyLobbies = useMultiplayerStore(s => s.nearbyLobbies);
   const [dismissedNearbyIds, setDismissedNearbyIds] = useState<string[]>([]);
+  const [mpCodeCopied, setMpCodeCopied] = useState(false);
+  const [isMpRoomInfoOpen, setIsMpRoomInfoOpen] = useState(false);
   const isMultiplayer = mpRole !== 'idle';
+  const isMultiplayerActive = isMultiplayer || mpStatus === 'scanning' || mpStatus === 'connecting';
   const isMpHost = mpRole === 'host';
   const isMpClient = mpRole === 'client';
-  const [isMultiplayerModalOpen, setIsMultiplayerModalOpen] = useState(false);
-  const [mpInitialJoinCode, setMpInitialJoinCode] = useState<string | null>(null);
-  const [mpInitialJoinSecret, setMpInitialJoinSecret] = useState<string | null>(null);
+  const mpHostName = useMemo(() => {
+    if (!isMultiplayer) return '';
+    const hostPart =
+      mpParticipants.find((p) => !p.isGuest && (mpHostClientId ? p.clientId === mpHostClientId : p.isHost)) ||
+      mpParticipants.find((p) => p.isHost);
+    return hostPart?.name || '';
+  }, [isMultiplayer, mpParticipants, mpHostClientId]);
+  const mpHostSettingsLabel = isMpClient
+    ? (mpHostName ? `${t("Instellingen van")} ${mpHostName}` : t("Instellingen van de host"))
+    : undefined;
   const savedLocalPlayersRef = useRef<Player[] | null>(null);
+  const savedLocalGameRulesRef = useRef<Pick<GameSettings, 'mode' | 'physicalMode' | 'pyramidRows' | 'sharedBus' | 'busLength' | 'busDecks' | 'doublePyramidCards'> | null>(null);
   const isApplyingSnapshotRef = useRef(false);
   const lastBusTransitionIdRef = useRef<number>(0);
   const lastBroadcastSigRef = useRef<string>('');
@@ -1053,7 +1004,50 @@ const App: React.FC = () => {
   const prevTurnKeyRef = useRef<string>('');
   const lastRevealedPyramidRankRef = useRef<number | null>(null);
   const prevRemoteSnapRef = useRef<SyncedGameSnapshot | null>(null);
+  const pendingSipEventsRef = useRef<SipAnnouncementEvent[]>([]);
+  const hostActionLockRef = useRef<string | null>(null);
+  const matchConsumedRef = useRef<{ cardId: string | null; counts: Map<string, number> }>({
+    cardId: null,
+    counts: new Map(),
+  });
+  const mpConsumedHandCardIdsRef = useRef<Set<string>>(new Set());
+  const [mpDistributeSelection, setMpDistributeSelection] = useState<{ card: Card; rowIndex: number; sips: number } | null>(null);
+  const [mpHoveredPyramidCardId, setMpHoveredPyramidCardId] = useState<string | null>(null);
+  const [mpPendingActionKey, setMpPendingActionKey] = useState<string | null>(null);
+  const mpPendingActionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mpSnapshotAppliedForHostRef = useRef(false);
+
+  const clearMpPendingAction = useCallback(() => {
+    if (mpPendingActionTimerRef.current) {
+      clearTimeout(mpPendingActionTimerRef.current);
+      mpPendingActionTimerRef.current = null;
+    }
+    setMpPendingActionKey(null);
+  }, []);
+
+  const sendLockedMpCommand = useCallback(
+    (lockKey: string, command: MultiplayerCommand) => {
+      if (mpPendingActionKey === lockKey) return;
+      if (mpPendingActionTimerRef.current) {
+        clearTimeout(mpPendingActionTimerRef.current);
+      }
+      setMpPendingActionKey(lockKey);
+      mpPendingActionTimerRef.current = setTimeout(() => {
+        mpPendingActionTimerRef.current = null;
+        setMpPendingActionKey((curr) => (curr === lockKey ? null : curr));
+      }, 2500);
+      mpSession.sendCommand(command);
+    },
+    [mpPendingActionKey]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (mpPendingActionTimerRef.current) {
+        clearTimeout(mpPendingActionTimerRef.current);
+      }
+    };
+  }, []);
   const [deck, setDeck] = useState<Card[]>([]);
   const [immunePlayerId, setImmunePlayerId] = useState<string | null>(null);
   const [busPassengers, setBusPassengers] = useState<Player[]>([]);
@@ -1170,6 +1164,7 @@ const App: React.FC = () => {
     }
   }, [settings.busDecks, isBusDecksDragging]);
   const handleBusDecksChange = (val: number) => {
+    if (isMpClient) return;
     const clamped = Math.max(1, Math.min(5, val));
     const prevRounded = Math.round(draftBusDecks);
     const newRounded = Math.round(clamped);
@@ -1179,6 +1174,7 @@ const App: React.FC = () => {
     setDraftBusDecks(clamped);
   };
   const handleBusDecksCommit = () => {
+    if (isMpClient) return;
     setIsBusDecksDragging(false);
     const rounded = Math.round(draftBusDecks);
     setDraftBusDecks(rounded);
@@ -1196,6 +1192,7 @@ const App: React.FC = () => {
   const [isDevMenuOpen, setIsDevMenuOpen] = useState(false);
   const [previewCardId, setPreviewCardId] = useState<string | null>(null);
   const [isPhotoOptionsModalOpen, setIsPhotoOptionsModalOpen] = useState(false); // New state for photo options modal
+  const photoTargetRef = useRef<'new-player' | 'mp-self'>('new-player');
   const [showHardBusWarning, setShowHardBusWarning] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -2000,15 +1997,29 @@ const initializeAdMob = useCallback(async () => {
     }
   }, [isBusWon, prepareAdInterstitial, scheduleGameEvent]);
   // --- PHASE HANDLERS ---
+  const applyPickedAvatarImage = (imageDataUrl: string, focusNameInput: boolean = false) => {
+    if (photoTargetRef.current === 'mp-self') {
+      photoTargetRef.current = 'new-player';
+      mpSession.updateLocalProfile({ image: imageDataUrl });
+      return;
+    }
+    setNewPlayerImage(imageDataUrl);
+    if (focusNameInput) {
+      setTimeout(() => inputRef.current?.focus(), 10);
+    }
+  };
   const handleTakePhoto = async () => {
     setIsPhotoOptionsModalOpen(false); // Close modal
+    const isMpSelf = photoTargetRef.current === 'mp-self';
     const { dataUrl, cancelled, available } = await tryNativePhoto('CAMERA');
     if (dataUrl) {
       try {
-        const squared = await cropToSquareDataUrl(dataUrl);
-        setNewPlayerImage(squared);
+        const squared = isMpSelf
+          ? await cropToSquareDataUrl(dataUrl, 112, 0.72)
+          : await cropToSquareDataUrl(dataUrl);
+        applyPickedAvatarImage(squared);
       } catch {
-        setNewPlayerImage(dataUrl);
+        applyPickedAvatarImage(dataUrl);
       }
       triggerHaptic('light');
       return;
@@ -2024,13 +2035,16 @@ const initializeAdMob = useCallback(async () => {
   };
   const handleSelectFromGallery = async () => {
     setIsPhotoOptionsModalOpen(false); // Close modal
+    const isMpSelf = photoTargetRef.current === 'mp-self';
     const { dataUrl, cancelled, available } = await tryNativePhoto('PHOTOS');
     if (dataUrl) {
       try {
-        const squared = await cropToSquareDataUrl(dataUrl);
-        setNewPlayerImage(squared);
+        const squared = isMpSelf
+          ? await cropToSquareDataUrl(dataUrl, 112, 0.72)
+          : await cropToSquareDataUrl(dataUrl);
+        applyPickedAvatarImage(squared);
       } catch {
-        setNewPlayerImage(dataUrl);
+        applyPickedAvatarImage(dataUrl);
       }
       triggerHaptic('light');
       return;
@@ -2046,16 +2060,19 @@ const initializeAdMob = useCallback(async () => {
   };
   const handleImageSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setFeedback({ text: t('Kies een afbeelding om te gebruiken als profielfoto.'), type: 'error' });
       return;
     }
+    const isMpSelf = photoTargetRef.current === 'mp-self';
     try {
-      const resized = await resizeImage(file);
-      setNewPlayerImage(resized);
+      const resized = isMpSelf
+        ? await resizeImage(file, 112, 0.72)
+        : await resizeImage(file);
+      applyPickedAvatarImage(resized, true);
       triggerHaptic('light');
-      setTimeout(() => inputRef.current?.focus(), 10);
     } catch (error) {
       setFeedback({ text: t('Kon de foto niet laden. Controleer de rechten of probeer een kleinere afbeelding.'), type: 'error' });
     }
@@ -2186,7 +2203,7 @@ const initializeAdMob = useCallback(async () => {
         resetBusState();
         busTransitionSyncRef.current = null;
         setPlayers(prev => prev.map(p => ({ ...p, hand: [], drinksTaken: 0, drinksDistributed: 0, adtjes: 0 })));
-        setIsMultiplayerModalOpen(true);
+        mpSession.resetAllReady();
       }
       return;
     }
@@ -2335,12 +2352,33 @@ const initializeAdMob = useCallback(async () => {
       handleStartPress();
       return;
     }
-    if (players.length < 2) return;
+    if (!isMpHost || players.length < 2) return;
     setIsSettingsOpen(false);
     setIsMoreSettingsOpen(false);
     triggerHaptic('medium');
     lastBroadcastSigRef.current = '';
     mpSession.sendCommand({ type: 'START_GAME' });
+  };
+  const mpLocalParticipant = isMultiplayer
+    ? mpParticipants.find(p => !p.isGuest && p.clientId === mpClientId)
+    : undefined;
+  const serverMpLocalReady = Boolean(mpLocalParticipant?.ready);
+  const isMpLocalReady = mpOptimisticReady !== null ? mpOptimisticReady : serverMpLocalReady;
+  useEffect(() => {
+    if (!isMpClient || phase !== GamePhase.SETUP) {
+      if (mpOptimisticReady !== null) setMpOptimisticReady(null);
+      return;
+    }
+    if (mpOptimisticReady !== null && serverMpLocalReady === mpOptimisticReady) {
+      setMpOptimisticReady(null);
+    }
+  }, [isMpClient, phase, serverMpLocalReady, mpOptimisticReady]);
+  const handleToggleMpReady = () => {
+    if (!isMpClient) return;
+    const nextReady = !isMpLocalReady;
+    setMpOptimisticReady(nextReady);
+    triggerHaptic('light');
+    mpSession.sendCommand({ type: 'SET_READY', ready: nextReady });
   };
   const setupStartLabel = isMultiplayer ? t("START MULTIPLAYER") : t("START SPEL");
   const setupStartDisabled = players.length < 2;
@@ -2358,7 +2396,7 @@ const initializeAdMob = useCallback(async () => {
         resetBusState();
         busTransitionSyncRef.current = null;
         setPlayers(prev => prev.map(p => ({ ...p, hand: [], drinksTaken: 0, drinksDistributed: 0, adtjes: 0 })));
-        setIsMultiplayerModalOpen(true);
+        mpSession.resetAllReady();
       } else {
         await mpSession.leaveRoom();
         if (savedLocalPlayersRef.current) {
@@ -2421,6 +2459,10 @@ const initializeAdMob = useCallback(async () => {
   };
   // --- ROUNDS 1-4 LOGIC ---
   const nextPlayerTurn = () => {
+    if (phase !== GamePhase.ROUNDS_1_4 || !feedback) return;
+    const lockKey = `next:${roundStep}:${activePlayerIndex}:${lastDrawnCard?.id ?? ''}`;
+    if (hostActionLockRef.current === lockKey) return;
+    hostActionLockRef.current = lockKey;
     triggerHaptic('light');
     setFeedback(null);
     setLastDrawnCard(null);
@@ -2468,6 +2510,18 @@ const initializeAdMob = useCallback(async () => {
     }));
   };
   const handleDigitalGuess = (guess: string) => {
+    if (
+      phase !== GamePhase.ROUNDS_1_4 ||
+      feedback ||
+      lastDrawnCard ||
+      !activePlayer ||
+      activePlayer.hand.length >= roundStep
+    ) {
+      return;
+    }
+    const lockKey = `guess:${roundStep}:${activePlayer.id}:${activePlayer.hand.length}`;
+    if (hostActionLockRef.current === lockKey) return;
+    hostActionLockRef.current = lockKey;
     let card = drawCard();
     if (!card) return;
     if (devSettings.alwaysWin && activePlayer.isDev && deck.length > 0) {
@@ -2583,6 +2637,18 @@ const initializeAdMob = useCallback(async () => {
     }));
   };
   const handleDiscoAttempt = () => {
+    if (
+      phase !== GamePhase.ROUNDS_1_4 ||
+      feedback ||
+      lastDrawnCard ||
+      !activePlayer ||
+      activePlayer.hand.length >= roundStep
+    ) {
+      return;
+    }
+    const lockKey = `guess:${roundStep}:${activePlayer.id}:${activePlayer.hand.length}`;
+    if (hostActionLockRef.current === lockKey) return;
+    hostActionLockRef.current = lockKey;
     const player = activePlayer;
     const uniqueSuits = new Set(player.hand.map(h => h.suit));
     if (uniqueSuits.size !== 3) return;
@@ -2606,7 +2672,7 @@ const initializeAdMob = useCallback(async () => {
       }, {});
       updatePlayers(updates);
       if (isMpHost) {
-        mpSession.emitSipEvent({
+        pendingSipEventsRef.current.push({
           id: `sip_disco_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           sourcePlayerId: currentPlayer.id,
           sourceName: currentPlayer.name,
@@ -2647,9 +2713,7 @@ const initializeAdMob = useCallback(async () => {
       newPyramid.push(rowCards);
     }
     setDeck(currentDeck);
-    startTransition(() => {
-      setPyramid(newPyramid);
-    });
+    setPyramid(newPyramid);
   };
   const initializePyramid = () => {
     triggerHaptic('medium');
@@ -2818,8 +2882,109 @@ const initializeAdMob = useCallback(async () => {
     }
   }, [settings.pyramidRows, doubledPyramidCardIds.size]);
   useEffect(() => {
+    if (!isMultiplayer || phase !== GamePhase.PYRAMID) {
+      setMpDistributeSelection(null);
+      setMpHoveredPyramidCardId(null);
+      mpConsumedHandCardIdsRef.current.clear();
+    }
+  }, [isMultiplayer, phase]);
+  const mpActiveActorIds = useMemo(() => {
+    if (!isMultiplayer) return [] as string[];
+    if (phase === GamePhase.ROUNDS_1_4 && activePlayer) return [activePlayer.id];
+    if (phase === GamePhase.PYRAMID && pendingMatches && pendingMatches.matches.length > 0) {
+      return pendingMatches.matches.map(m => m.player.id);
+    }
+    if (phase === GamePhase.BUS_TEAM_SELECTION || isSharedBusSelecting) {
+      return busPassengers[0] ? [busPassengers[0].id] : [];
+    }
+    if (phase === GamePhase.THE_BUS && !isBusWon) {
+      return busPassengers.map(p => p.id);
+    }
+    return [] as string[];
+  }, [isMultiplayer, phase, activePlayer, pendingMatches, isSharedBusSelecting, busPassengers, isBusWon]);
+  const mpHasRemoteActor = useMemo(() => {
+    if (!isMpHost || mpActiveActorIds.length === 0) return false;
+    let hasRemote = false;
+    for (const id of mpActiveActorIds) {
+      const owner = mpParticipants.find(p => p.playerId === id);
+      if (!owner || owner.isHost || owner.isGuest) return false;
+      hasRemote = true;
+    }
+    return hasRemote;
+  }, [isMpHost, mpActiveActorIds, mpParticipants]);
+  const mpAutoTakeoverActive = isMpHost && shouldAutoTakeoverActors(mpActiveActorIds, mpParticipants, mpHostClientId || '', mpClientId);
+  const mpEffectiveTakeover = mpTakeoverActive || mpAutoTakeoverActive;
+  const mpLocalControlledPlayers = useMemo(() => {
+    if (!isMultiplayer) return [];
+    return players.filter((p) =>
+      canClientControlPlayer(mpParticipants, mpHostClientId || '', mpClientId, p.id, mpEffectiveTakeover)
+    );
+  }, [isMultiplayer, players, mpParticipants, mpHostClientId, mpClientId, mpEffectiveTakeover]);
+  const mpLatestRevealedCardId = useMemo(() => {
+    if (!isMultiplayer || revealedPyramidCards.size === 0) return null;
+    const ids = Array.from(revealedPyramidCards);
+    return ids[ids.length - 1] ?? null;
+  }, [isMultiplayer, revealedPyramidCards]);
+  const mpRevealedPyramidRanks = useMemo(() => {
+    const ranks = new Set<number>();
+    if (!isMultiplayer || !mpLatestRevealedCardId) return ranks;
+    for (const row of pyramid) {
+      for (const card of row) {
+        if (card && card.id === mpLatestRevealedCardId) {
+          ranks.add(card.rank);
+          return ranks;
+        }
+      }
+    }
+    return ranks;
+  }, [isMultiplayer, pyramid, mpLatestRevealedCardId]);
+  useEffect(() => {
+    if (mpDistributeSelection && mpDistributeSelection.card.id !== mpLatestRevealedCardId) {
+      setMpDistributeSelection(null);
+    }
+  }, [mpDistributeSelection, mpLatestRevealedCardId]);
+  const openMpDistributeForPyramidCard = useCallback((card: Card, rowIndex: number) => {
+    const isDoubled = doubledPyramidCardIds.has(card.id);
+    const sips = (settings.pyramidRows - rowIndex) * (isDoubled ? 2 : 1);
+    setMpDistributeSelection({ card, rowIndex, sips });
+  }, [doubledPyramidCardIds, settings.pyramidRows]);
+  const openMpDistributeByCardId = useCallback((pyramidCardId: string) => {
+    if (!revealedPyramidCards.has(pyramidCardId)) return;
+    if (isMultiplayer && pyramidCardId !== mpLatestRevealedCardId) return;
+    for (let r = 0; r < pyramid.length; r++) {
+      const row = pyramid[r];
+      for (let c = 0; c < row.length; c++) {
+        const card = row[c];
+        if (card && card.id === pyramidCardId) {
+          openMpDistributeForPyramidCard(card, r);
+          return;
+        }
+      }
+    }
+  }, [pyramid, revealedPyramidCards, isMultiplayer, mpLatestRevealedCardId, openMpDistributeForPyramidCard]);
+  const openMpDistributeForHandCard = useCallback((handCard: Card) => {
+    if (isMultiplayer && !mpLatestRevealedCardId) return;
+    for (let r = 0; r < pyramid.length; r++) {
+      const row = pyramid[r];
+      for (let c = 0; c < row.length; c++) {
+        const card = row[c];
+        if (!card || card.id !== mpLatestRevealedCardId || card.rank !== handCard.rank) continue;
+        openMpDistributeForPyramidCard(card, r);
+        return;
+      }
+    }
+  }, [pyramid, isMultiplayer, mpLatestRevealedCardId, openMpDistributeForPyramidCard]);
+  useEffect(() => {
     calculatePyramidScale();
-  }, [calculatePyramidScale, pyramid, revealedPyramidCards]);
+  }, [calculatePyramidScale, phase, pyramid, revealedPyramidCards, isMultiplayer, isPyramidComplete, isBusCrashing, Boolean(pendingMatches), Boolean(mpDistributeSelection)]);
+  useEffect(() => {
+    if (phase !== GamePhase.PYRAMID || typeof ResizeObserver === 'undefined') return;
+    const container = pyramidContainerRef.current;
+    if (!container) return;
+    const observer = new ResizeObserver(() => calculatePyramidScale());
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [phase, calculatePyramidScale]);
   useThrottledResize(calculatePyramidScale);
   const revealPyramidCard = (rowIndex: number, cardIndex: number, isSwipe: boolean = false) => {
     const card = pyramid[rowIndex]?.[cardIndex];
@@ -2861,6 +3026,20 @@ const initializeAdMob = useCallback(async () => {
       if (isFinished) setIsPyramidComplete(true);
       return;
     }
+    if (isMultiplayer) {
+      const localHasMatch = mpLocalControlledPlayers.some(p => p.hand.some(h => h.rank === card.rank));
+      if (localHasMatch) {
+        playSound('success');
+        triggerHaptic('turnAlert');
+      } else {
+        playSound('draw');
+        triggerHaptic('medium');
+      }
+      if (isFinished) {
+        setIsPyramidComplete(true);
+      }
+      return;
+    }
     const matches: { player: Player, count: number, initialCount: number }[] = [];
     players.forEach(p => {
       const matchingCardsCount = p.hand.filter(h => h.rank === card.rank).length;
@@ -2888,9 +3067,26 @@ const initializeAdMob = useCallback(async () => {
   const isPyramidSwipingRef = useRef(false);
   const lastSwipedCardKeyRef = useRef<string | null>(null);
   const handlePyramidCardInteraction = useCallback((rowIndex: number, cardIndex: number, isSwipe: boolean = false) => {
-    if (isMultiplayer && !canLocalPhoneFlipPyramid(mpHostClientId || '', mpClientId)) return;
     const card = pyramid[rowIndex]?.[cardIndex];
     if (!card) return;
+    const isRevealed = revealedPyramidCards.has(card.id);
+    if (isMultiplayer && !isPyramidDoubleSetup && isRevealed) {
+      if (!isSwipe && settings.mode === GameMode.DIGITAL) {
+        const isJustRevealed = card.id === mpLatestRevealedCardId;
+        const localHasMatch = isJustRevealed && mpLocalControlledPlayers.some(p => p.hand.some(h => h.rank === card.rank));
+        if (localHasMatch) {
+          isPyramidSwipingRef.current = false;
+          triggerHaptic('tick');
+          openMpDistributeForPyramidCard(card, rowIndex);
+          return;
+        }
+        if (canLocalPhoneFlipPyramid(mpHostClientId || '', mpClientId)) {
+          triggerPyramidWarning(t("Deze kaart is al omgedraaid!"));
+        }
+      }
+      return;
+    }
+    if (isMultiplayer && !canLocalPhoneFlipPyramid(mpHostClientId || '', mpClientId)) return;
     const cardKey = `${rowIndex}-${cardIndex}-${card.id}`;
     if (isSwipe && lastSwipedCardKeyRef.current === cardKey) return;
     lastSwipedCardKeyRef.current = cardKey;
@@ -2902,7 +3098,6 @@ const initializeAdMob = useCallback(async () => {
       }
       return;
     }
-    const isRevealed = revealedPyramidCards.has(card.id);
     if (!isRevealed) {
       revealPyramidCard(rowIndex, cardIndex, isSwipe);
     } else {
@@ -2946,6 +3141,12 @@ const initializeAdMob = useCallback(async () => {
     settings.mode,
     players,
     isPyramidComplete,
+    isMultiplayer,
+    mpLatestRevealedCardId,
+    mpLocalControlledPlayers,
+    mpHostClientId,
+    mpClientId,
+    openMpDistributeForPyramidCard,
     revealPyramidCard,
     handleDoubleCardSelection,
     triggerPyramidWarning
@@ -2973,15 +3174,81 @@ const initializeAdMob = useCallback(async () => {
     isPyramidSwipingRef.current = false;
     lastSwipedCardKeyRef.current = null;
   };
+  const resolveMultiplayerPyramidMatch = (sourcePlayerId: string, cardId: string, targetPlayerId?: string) => {
+    if (!revealedPyramidCards.has(cardId)) return;
+    if (!mpLatestRevealedCardId || cardId !== mpLatestRevealedCardId) return;
+    let matchedCard: Card | null = null;
+    let matchedRowIndex = -1;
+    for (let r = 0; r < pyramid.length; r++) {
+      const found = pyramid[r].find(c => c && c.id === cardId);
+      if (found) {
+        matchedCard = found;
+        matchedRowIndex = r;
+        break;
+      }
+    }
+    if (!matchedCard || matchedRowIndex === -1) return;
+    const player = players.find(p => p.id === sourcePlayerId);
+    if (!player) return;
+    const handCard = player.hand.find(
+      c => c.rank === matchedCard!.rank && !mpConsumedHandCardIdsRef.current.has(c.id)
+    );
+    if (!handCard) return;
+    mpConsumedHandCardIdsRef.current.add(handCard.id);
+    const targetPlayer = targetPlayerId ? players.find(p => p.id === targetPlayerId) : null;
+    const isDoubled = doubledPyramidCardIds.has(matchedCard.id);
+    const sips = (settings.pyramidRows - matchedRowIndex) * (isDoubled ? 2 : 1);
+    updatePlayer(sourcePlayerId, currentPlayer => ({
+      ...currentPlayer,
+      hand: currentPlayer.hand.filter(c => c.id !== handCard.id),
+      drinksDistributed: currentPlayer.drinksDistributed + sips,
+    }));
+    if (targetPlayer) {
+      updatePlayer(targetPlayer.id, currentTarget => ({
+        ...currentTarget,
+        drinksTaken: currentTarget.drinksTaken + sips,
+      }));
+    }
+    if (isMpHost) {
+      pendingSipEventsRef.current.push({
+        id: `sip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        sourcePlayerId: player.id,
+        sourceName: player.name,
+        targetPlayerId: targetPlayer?.id,
+        targetName: targetPlayer?.name,
+        sips,
+        reason: 'pyramid',
+        createdAt: Date.now(),
+      });
+    }
+    if (mpLocalControlledPlayers.some(p => p.id === sourcePlayerId)) {
+      triggerHaptic(targetPlayerId ? 'success' : 'tick');
+    }
+    setDistributeBanner({
+      resolutions: [{
+        name: player.name,
+        sips,
+        targetName: targetPlayer?.name,
+      }],
+      id: Date.now(),
+      position: (isPyramidComplete || matchedRowIndex === 0 || matchedRowIndex >= Math.ceil(settings.pyramidRows / 2)) ? 'top' : 'bottom',
+    });
+  };
   const resolveMatch = (playerId: string, targetPlayerId?: string) => {
     if (!pendingMatches || isMatchModalClosing) return;
-    triggerHaptic(targetPlayerId ? 'success' : 'tick');
+    if (matchConsumedRef.current.cardId !== pendingMatches.card.id) {
+      matchConsumedRef.current = { cardId: pendingMatches.card.id, counts: new Map() };
+    }
     const player = players.find(p => p.id === playerId);
     if (!player) return;
     const targetPlayer = targetPlayerId ? players.find(p => p.id === targetPlayerId) : null;
     const matchIndex = pendingMatches.matches.findIndex(m => m.player.id === playerId);
     if (matchIndex === -1) return;
     const match = pendingMatches.matches[matchIndex];
+    const alreadyConsumed = matchConsumedRef.current.counts.get(playerId) ?? 0;
+    if (alreadyConsumed >= match.initialCount) return;
+    matchConsumedRef.current.counts.set(playerId, alreadyConsumed + 1);
+    triggerHaptic(targetPlayerId ? 'success' : 'tick');
     const handIndex = player.hand.findIndex(c => c.rank === pendingMatches.card.rank);
     if (handIndex !== -1) {
       updatePlayer(playerId, currentPlayer => ({
@@ -2996,7 +3263,7 @@ const initializeAdMob = useCallback(async () => {
         }));
       }
       if (isMpHost) {
-        mpSession.emitSipEvent({
+        pendingSipEventsRef.current.push({
           id: `sip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           sourcePlayerId: player.id,
           sourceName: player.name,
@@ -3708,6 +3975,9 @@ const initializeAdMob = useCallback(async () => {
   };
   const handleBusGuess = (guess: 'HIGHER' | 'LOWER' | 'EQUAL') => {
     if (busWrongCardIndex !== null || isBusResetting || isBusWon || isBusDeckExhausted) return;
+    const lockKey = `bus:${busAttempts}:${currentBusIndex}`;
+    if (hostActionLockRef.current === lockKey) return;
+    hostActionLockRef.current = lockKey;
     const prevCard = busCards[currentBusIndex - 1];
     let targetCard = busCards[currentBusIndex];
     let isHigher = targetCard.rank > prevCard.rank;
@@ -3883,39 +4153,68 @@ const initializeAdMob = useCallback(async () => {
   });
 
   // --- MULTIPLAYER SYNC ENGINE ---
-  const mpCanActRound = !isMultiplayer || canLocalPhoneActInRound(activePlayer, mpParticipants, mpHostClientId || '', mpClientId, mpTakeoverActive);
+  const mpCanActRound = !isMultiplayer || canLocalPhoneActInRound(activePlayer, mpParticipants, mpHostClientId || '', mpClientId, mpEffectiveTakeover);
   const mpCanFlipPyramid = !isMultiplayer || canLocalPhoneFlipPyramid(mpHostClientId || '', mpClientId);
   const mpPrimaryBusId = busPassengers[0]?.id;
-  const mpCanSelectSharedBus = !isMultiplayer || canLocalPhoneSelectSharedBus(mpPrimaryBusId, mpParticipants, mpHostClientId || '', mpClientId, mpTakeoverActive);
-  const mpCanActBus = !isMultiplayer || canLocalPhoneActInBus(busPassengers.map(p => p.id), mpParticipants, mpHostClientId || '', mpClientId, mpTakeoverActive);
+  const mpCanSelectSharedBus = !isMultiplayer || canLocalPhoneSelectSharedBus(mpPrimaryBusId, mpParticipants, mpHostClientId || '', mpClientId, mpEffectiveTakeover);
+  const mpCanActBus = !isMultiplayer || canLocalPhoneActInBus(busPassengers.map(p => p.id), mpParticipants, mpHostClientId || '', mpClientId, mpEffectiveTakeover);
+  const mpIsLocalInBus = !isMultiplayer || busPassengers.some(bp => mpLocalControlledPlayers.some(lp => lp.id === bp.id));
   const mpLocalPlayer = useMemo(
     () => (isMultiplayer && mpLocalPlayerId ? players.find(p => p.id === mpLocalPlayerId) : undefined),
     [isMultiplayer, mpLocalPlayerId, players]
   );
   const mpFilteredPendingMatches = useMemo(() => {
     if (!isMultiplayer) return pendingMatches;
-    return filterPendingMatchesForPhone(pendingMatches, players, mpParticipants, mpHostClientId || '', mpClientId, mpTakeoverActive);
-  }, [isMultiplayer, pendingMatches, players, mpParticipants, mpHostClientId, mpClientId, mpTakeoverActive]);
-  const mpShouldOfferTakeover = useMemo(() => {
-    if (!isMpHost) return false;
+    return filterPendingMatchesForPhone(pendingMatches, players, mpParticipants, mpHostClientId || '', mpClientId, mpEffectiveTakeover);
+  }, [isMultiplayer, pendingMatches, players, mpParticipants, mpHostClientId, mpClientId, mpEffectiveTakeover]);
+  const mpEffectivePendingMatches = useMemo(() => {
+    if (!isMultiplayer) return pendingMatches;
+    if (mpDistributeSelection) {
+      const matches = mpLocalControlledPlayers
+        .map(player => {
+          const matchingCardsCount = player.hand.filter(h => h.rank === mpDistributeSelection.card.rank).length;
+          return { player, count: matchingCardsCount, initialCount: matchingCardsCount };
+        })
+        .filter(m => m.count > 0);
+      if (matches.length === 0) return null;
+      return {
+        card: mpDistributeSelection.card,
+        sips: mpDistributeSelection.sips,
+        matches,
+      };
+    }
+    return mpFilteredPendingMatches;
+  }, [isMultiplayer, pendingMatches, mpDistributeSelection, mpLocalControlledPlayers, mpFilteredPendingMatches]);
+  const mpRemoteActionKey = useMemo(() => {
+    if (!isMpHost || !mpHasRemoteActor || mpAutoTakeoverActive) return null;
     if (phase === GamePhase.ROUNDS_1_4 && activePlayer) {
-      const owner = mpParticipants.find(p => p.playerId === activePlayer.id);
-      return Boolean(owner && !owner.isHost && !owner.isGuest);
+      return `round:${roundStep}:${activePlayer.id}:${activePlayer.hand.length}:${feedback ? 'fb' : 'guess'}`;
+    }
+    if (phase === GamePhase.BUS_TEAM_SELECTION || isSharedBusSelecting) {
+      return `sharedbus:${busPassengers[0]?.id ?? ''}`;
+    }
+    if (phase === GamePhase.THE_BUS && !isBusWon) {
+      return `bus:${busAttempts}:${currentBusIndex}:${busWrongCardIndex ?? 'ok'}:${feedback ? 'fb' : 'guess'}`;
     }
     if (phase === GamePhase.PYRAMID && pendingMatches && pendingMatches.matches.length > 0) {
-      return pendingMatches.matches.some(m => {
-        const owner = mpParticipants.find(p => p.playerId === m.player.id);
-        return Boolean(owner && !owner.isHost && !owner.isGuest);
-      });
+      return `pyr:${pendingMatches.card.id}:${pendingMatches.matches.map(m => `${m.player.id}:${m.count}`).join(',')}`;
     }
-    if ((phase === GamePhase.THE_BUS || phase === GamePhase.BUS_TEAM_SELECTION || isSharedBusSelecting) && busPassengers.length > 0) {
-      return busPassengers.some(bp => {
-        const owner = mpParticipants.find(p => p.playerId === bp.id);
-        return Boolean(owner && !owner.isHost && !owner.isGuest);
-      });
+    return null;
+  }, [isMpHost, mpHasRemoteActor, mpAutoTakeoverActive, phase, activePlayer, roundStep, feedback, isSharedBusSelecting, busPassengers, isBusWon, busAttempts, currentBusIndex, busWrongCardIndex, pendingMatches]);
+  useEffect(() => {
+    setMpRemoteActionIdle(false);
+    if (!mpRemoteActionKey) return;
+    const timer = setTimeout(() => setMpRemoteActionIdle(true), TAKEOVER_OFFER_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [mpRemoteActionKey]);
+  const mpActiveActorsSig = mpActiveActorIds.join(',');
+  useEffect(() => {
+    if (!isMpHost) return;
+    if (useMultiplayerStore.getState().hostTakeoverActive) {
+      mpSession.setHostTakeoverActive(false);
     }
-    return false;
-  }, [isMpHost, phase, activePlayer, mpParticipants, pendingMatches, isSharedBusSelecting, busPassengers]);
+  }, [isMpHost, mpActiveActorsSig, mpHasRemoteActor]);
+  const mpShouldOfferTakeover = isMpHost && !mpAutoTakeoverActive && mpRemoteActionIdle;
 
   const applySnapshotRef = useRef<(snap: SyncedGameSnapshot, source: 'remote' | 'roster' | 'migration') => void>(() => {});
   applySnapshotRef.current = (snap: SyncedGameSnapshot, source: 'remote' | 'roster' | 'migration') => {
@@ -3942,6 +4241,7 @@ const initializeAdMob = useCallback(async () => {
     const prevRemote = source === 'remote' ? prevRemoteSnapRef.current : null;
     if (source === 'remote') {
       prevRemoteSnapRef.current = snap;
+      clearMpPendingAction();
     }
 
     if (prevRemote && prevRemote.roomCode === snap.roomCode) {
@@ -3981,21 +4281,30 @@ const initializeAdMob = useCallback(async () => {
           triggerHaptic('light');
         }
         if (snap.revealedPyramidCardIds.length > prevRemote.revealedPyramidCardIds.length) {
-          if (snap.pendingMatches && snap.pendingMatches.card.id !== prevRemote.pendingMatches?.card.id) {
-            const localHasMatch = Boolean(
-              mpState.localPlayerId &&
-                snap.pendingMatches.matches.some(m => m.playerId === mpState.localPlayerId)
-            );
-            if (localHasMatch) {
-              playSound('success');
-              triggerHaptic('turnAlert');
-            } else {
-              playSound('draw');
-              triggerHaptic('light');
+          const prevRevealedSet = new Set(prevRemote.revealedPyramidCardIds);
+          const newlyRevealedIds = new Set(
+            snap.revealedPyramidCardIds.filter(id => !prevRevealedSet.has(id))
+          );
+          const newlyRevealedRanks = new Set<number>();
+          for (const row of snap.pyramid) {
+            for (const c of row) {
+              if (c && newlyRevealedIds.has(c.id)) {
+                newlyRevealedRanks.add(c.rank);
+              }
             }
+          }
+          const localPlayer = mpState.localPlayerId
+            ? snap.players.find(p => p.id === mpState.localPlayerId)
+            : undefined;
+          const localHasMatch = Boolean(
+            localPlayer && localPlayer.hand.some(h => newlyRevealedRanks.has(h.rank))
+          );
+          if (localHasMatch) {
+            playSound('success');
+            triggerHaptic('turnAlert');
           } else {
             playSound('draw');
-            triggerHaptic('medium');
+            triggerHaptic('light');
           }
         }
       }
@@ -4017,16 +4326,29 @@ const initializeAdMob = useCallback(async () => {
 
     isApplyingSnapshotRef.current = true;
     try {
-      setSettings(prev => ({
-        ...prev,
-        mode: GameMode.DIGITAL,
-        physicalMode: false,
-        pyramidRows: snap.settings.pyramidRows,
-        sharedBus: snap.settings.sharedBus,
-        busLength: snap.settings.busLength,
-        busDecks: snap.settings.busDecks,
-        doublePyramidCards: snap.settings.doublePyramidCards,
-      }));
+      setSettings(prev => {
+        if (source === 'remote' && !savedLocalGameRulesRef.current) {
+          savedLocalGameRulesRef.current = {
+            mode: prev.mode,
+            physicalMode: prev.physicalMode,
+            pyramidRows: prev.pyramidRows,
+            sharedBus: prev.sharedBus,
+            busLength: prev.busLength,
+            busDecks: prev.busDecks,
+            doublePyramidCards: prev.doublePyramidCards,
+          };
+        }
+        return {
+          ...prev,
+          mode: GameMode.DIGITAL,
+          physicalMode: false,
+          pyramidRows: snap.settings.pyramidRows,
+          sharedBus: snap.settings.sharedBus,
+          busLength: snap.settings.busLength,
+          busDecks: snap.settings.busDecks,
+          doublePyramidCards: snap.settings.doublePyramidCards,
+        };
+      });
       setPlayers(snap.players);
       setPhase(snap.phase);
       setDeck(snap.deck);
@@ -4092,10 +4414,6 @@ const initializeAdMob = useCallback(async () => {
         }
       }
 
-      // Close lobby modal automatically on clients when host starts the game
-      if (snap.phase !== GamePhase.SETUP) {
-        setIsMultiplayerModalOpen(false);
-      }
     } finally {
       queueMicrotask(() => {
         isApplyingSnapshotRef.current = false;
@@ -4122,9 +4440,19 @@ const initializeAdMob = useCallback(async () => {
       const secret = params.get('s');
       if (code.length >= 4) {
         if (!savedLocalPlayersRef.current) savedLocalPlayersRef.current = players;
-        setMpInitialJoinCode(code);
-        setMpInitialJoinSecret(secret);
-        setIsMultiplayerModalOpen(true);
+        setSettings(prev => ({ ...prev, mode: GameMode.DIGITAL, physicalMode: false }));
+        lastBroadcastSigRef.current = '';
+        const resolvedName = (
+          useMultiplayerStore.getState().profile.name ||
+          savedLocalPlayersRef.current?.[0]?.name ||
+          players[0]?.name ||
+          ''
+        ).trim().slice(0, 12);
+        void mpSession.joinRoom(
+          code,
+          secret ?? undefined,
+          resolvedName ? { name: resolvedName } : undefined
+        );
         const cleanUrl = new URL(window.location.href);
         cleanUrl.searchParams.delete('join');
         cleanUrl.searchParams.delete('s');
@@ -4147,6 +4475,11 @@ const initializeAdMob = useCallback(async () => {
     };
   }, []);
 
+  // Clear host synchronous turn lock once the updated state commits
+  useEffect(() => {
+    hostActionLockRef.current = null;
+  }, [phase, roundStep, activePlayerIndex, feedback, lastDrawnCard, currentBusIndex, busWrongCardIndex, busAttempts]);
+
   // Reset migration & remote diff refs when role changes
   useEffect(() => {
     if (mpRole !== 'host') {
@@ -4154,13 +4487,26 @@ const initializeAdMob = useCallback(async () => {
     }
     if (mpRole === 'idle') {
       prevRemoteSnapRef.current = null;
+      hostActionLockRef.current = null;
+      setIsMpRoomInfoOpen(false);
+      clearMpPendingAction();
+      if (savedLocalGameRulesRef.current) {
+        const savedRules = savedLocalGameRulesRef.current;
+        savedLocalGameRulesRef.current = null;
+        setSettings(prev => ({ ...prev, ...savedRules }));
+      }
     }
-  }, [mpRole]);
+  }, [mpRole, clearMpPendingAction]);
+  useEffect(() => {
+    if (phase === GamePhase.SETUP) {
+      setIsMpRoomInfoOpen(false);
+    }
+  }, [phase]);
 
   // Background sniffing on the setup screen: find other phones running Bussen nearby
   useEffect(() => {
     if (import.meta.env.MODE === 'test') return;
-    const shouldSniff = phase === GamePhase.SETUP && mpRole === 'idle' && !isMultiplayerModalOpen;
+    const shouldSniff = phase === GamePhase.SETUP && mpRole === 'idle' && mpStatus === 'idle';
     if (!shouldSniff) return;
     const fallbackName = players[0]?.name;
     const start = () => {
@@ -4174,10 +4520,10 @@ const initializeAdMob = useCallback(async () => {
       void mpSession.stopBackgroundSniff();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, mpRole, isMultiplayerModalOpen]);
+  }, [phase, mpRole, mpStatus]);
 
   const nearbySuggestion = useMemo(() => {
-    if (isMultiplayer || phase !== GamePhase.SETUP || isMultiplayerModalOpen) return null;
+    if (isMultiplayerActive || phase !== GamePhase.SETUP) return null;
     const lobby = mpNearbyLobbies.find(
       b => !b.locked && !b.started && b.playerCount < b.maxPlayers && !dismissedNearbyIds.includes(b.hostClientId)
     );
@@ -4185,7 +4531,7 @@ const initializeAdMob = useCallback(async () => {
     const device = mpNearbyDevices.find(d => !dismissedNearbyIds.includes(d.clientId));
     if (device) return { id: device.clientId, name: device.name, isLobby: false };
     return null;
-  }, [isMultiplayer, phase, isMultiplayerModalOpen, mpNearbyLobbies, mpNearbyDevices, dismissedNearbyIds]);
+  }, [isMultiplayerActive, phase, mpNearbyLobbies, mpNearbyDevices, dismissedNearbyIds]);
 
   const lastSuggestionIdRef = useRef<string | null>(null);
   useEffect(() => {
@@ -4236,6 +4582,7 @@ const initializeAdMob = useCallback(async () => {
       lastDrawnCard?.id,
       isDiscoActive,
       showConfetti,
+      pyramid.map(row => row.map(c => c?.id ?? null)),
       revealedIds,
       doubledIds,
       isPyramidDoubleSetup,
@@ -4315,7 +4662,11 @@ const initializeAdMob = useCallback(async () => {
       updatedAt: Date.now(),
     };
 
-    mpSession.broadcastSnapshot(nextSnap);
+    const queuedSipEvents = pendingSipEventsRef.current.splice(0);
+    mpSession.broadcastSnapshot(
+      nextSnap,
+      queuedSipEvents.length > 0 ? { sipEvents: queuedSipEvents } : undefined
+    );
   }, [
     isMpHost,
     phase,
@@ -4367,12 +4718,14 @@ const initializeAdMob = useCallback(async () => {
     const mpState = useMultiplayerStore.getState();
     if (mpState.role !== 'host') return;
     const hostId = mpState.hostClientId || mpState.profile.clientId;
-    const takeover = mpState.hostTakeoverActive;
+    const takeover = mpState.hostTakeoverActive || mpAutoTakeoverActive;
     const parts = mpState.participants;
 
     switch (cmd.type) {
       case 'START_GAME':
+        if (senderClientId !== hostId) return;
         if (phase !== GamePhase.SETUP || players.length < 2) return;
+        mpSession.resetAllReady();
         confirmStart(GameMode.DIGITAL);
         return;
       case 'ROUND_GUESS':
@@ -4397,12 +4750,25 @@ const initializeAdMob = useCallback(async () => {
         return;
       case 'PYRAMID_RESOLVE_MATCH':
         if (!canClientControlPlayer(parts, hostId, senderClientId, cmd.sourcePlayerId, takeover)) return;
-        resolveMatch(cmd.sourcePlayerId, cmd.targetPlayerId);
+        if (cmd.cardId) {
+          resolveMultiplayerPyramidMatch(cmd.sourcePlayerId, cmd.cardId, cmd.targetPlayerId);
+        } else {
+          resolveMatch(cmd.sourcePlayerId, cmd.targetPlayerId);
+        }
         return;
-      case 'PYRAMID_DISMISS_MATCH':
-        if (senderClientId !== hostId) return;
-        dismissMatchModal();
+      case 'PYRAMID_DISMISS_MATCH': {
+        if (!pendingMatches || isMatchModalClosing) return;
+        const remaining = pendingMatches.matches.filter(
+          (m) => !canClientControlPlayer(parts, hostId, senderClientId, m.player.id, takeover)
+        );
+        if (remaining.length === pendingMatches.matches.length) return;
+        if (remaining.length === 0) {
+          dismissMatchModal();
+        } else {
+          setPendingMatches({ ...pendingMatches, matches: remaining });
+        }
         return;
+      }
       case 'PROCEED_TO_BUS':
         if (senderClientId !== hostId) return;
         determineLoserAndAnimate();
@@ -4441,15 +4807,80 @@ const initializeAdMob = useCallback(async () => {
 
   const restoreLocalAfterMultiplayer = () => {
     prevRemoteSnapRef.current = null;
+    pendingSipEventsRef.current = [];
+    hostActionLockRef.current = null;
+    clearMpPendingAction();
     if (savedLocalPlayersRef.current) {
       setPlayers(savedLocalPlayersRef.current);
       savedLocalPlayersRef.current = null;
+    }
+    if (savedLocalGameRulesRef.current) {
+      const savedRules = savedLocalGameRulesRef.current;
+      savedLocalGameRulesRef.current = null;
+      setSettings(prev => ({ ...prev, ...savedRules }));
     }
     setPhase(GamePhase.SETUP);
     setFeedback(null);
     setLastDrawnCard(null);
     resetBusState();
   };
+  const startAutoMultiplayer = () => {
+    const st = useMultiplayerStore.getState();
+    if (st.role !== 'idle' || st.status === 'scanning' || st.status === 'connecting') return;
+    if (!savedLocalPlayersRef.current) savedLocalPlayersRef.current = players;
+    setSettings(prev => ({ ...prev, mode: GameMode.DIGITAL, physicalMode: false }));
+    lastBroadcastSigRef.current = '';
+    const resolvedName = (
+      st.profile.name ||
+      savedLocalPlayersRef.current?.[0]?.name ||
+      players[0]?.name ||
+      ''
+    ).trim().slice(0, 12);
+    void mpSession.enterNearbyMultiplayer(
+      {
+        pyramidRows: settings.pyramidRows,
+        sharedBus: settings.sharedBus,
+        busLength: settings.busLength,
+        busDecks: settings.busDecks,
+        doublePyramidCards: settings.doublePyramidCards,
+        cardStyle: settings.cardStyle,
+      },
+      resolvedName ? { name: resolvedName } : undefined
+    );
+  };
+  const joinMultiplayerByCode = useCallback(
+    (code: string, secret?: string) => {
+      const normalized = normalizeRoomCode(code);
+      if (normalized.length < 4) return;
+      if (!savedLocalPlayersRef.current) savedLocalPlayersRef.current = players;
+      setSettings(prev => ({ ...prev, mode: GameMode.DIGITAL, physicalMode: false }));
+      lastBroadcastSigRef.current = '';
+      const resolvedName = (
+        useMultiplayerStore.getState().profile.name ||
+        savedLocalPlayersRef.current?.[0]?.name ||
+        players[0]?.name ||
+        ''
+      ).trim().slice(0, 12);
+      void mpSession.joinRoom(
+        normalized,
+        secret,
+        resolvedName ? { name: resolvedName } : undefined
+      );
+    },
+    [players]
+  );
+  const copyRoomCode = useCallback(async () => {
+    const text = mpSession.getInviteUrl() || mpRoomCode || '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // ignore clipboard errors on insecure context
+    }
+    triggerHaptic('light');
+    setMpCodeCopied(true);
+    setTimeout(() => setMpCodeCopied(false), 1800);
+  }, [mpRoomCode]);
   const handleLeaveMultiplayerRoom = () => {
     triggerHaptic('medium');
     restoreLocalAfterMultiplayer();
@@ -4459,45 +4890,15 @@ const initializeAdMob = useCallback(async () => {
   const renderMultiplayerGlobals = () => (
     <>
       <MultiplayerStatusBar
-        onOpenLobby={() => setIsMultiplayerModalOpen(true)}
+        isRoomInfoOpen={isMpRoomInfoOpen}
+        onCloseRoomInfo={() => setIsMpRoomInfoOpen(false)}
         t={t}
         theme={settings.theme}
         canOfferTakeover={mpShouldOfferTakeover}
+        autoTakeoverActive={mpAutoTakeoverActive}
+        hidden={phase === GamePhase.SETUP}
       />
       <SipAnnouncementOverlay t={t} getSipsText={getSipsText} />
-      <MultiplayerModal
-        isOpen={isMultiplayerModalOpen}
-        onClose={() => setIsMultiplayerModalOpen(false)}
-        defaultPlayerName={savedLocalPlayersRef.current?.[0]?.name || players[0]?.name}
-        initialSettings={{
-          pyramidRows: settings.pyramidRows,
-          sharedBus: settings.sharedBus,
-          busLength: settings.busLength,
-          busDecks: settings.busDecks,
-          doublePyramidCards: settings.doublePyramidCards,
-          cardStyle: settings.cardStyle,
-        }}
-        initialJoinCode={mpInitialJoinCode}
-        initialJoinSecret={mpInitialJoinSecret}
-        onHostCreated={() => {
-          if (!savedLocalPlayersRef.current) savedLocalPlayersRef.current = players;
-          setSettings(prev => ({ ...prev, mode: GameMode.DIGITAL, physicalMode: false }));
-          lastBroadcastSigRef.current = '';
-        }}
-        onJoinedRoom={() => {
-          if (!savedLocalPlayersRef.current) savedLocalPlayersRef.current = players;
-          setSettings(prev => ({ ...prev, mode: GameMode.DIGITAL, physicalMode: false }));
-        }}
-        onLeaveRoom={() => {
-          restoreLocalAfterMultiplayer();
-        }}
-        onStartMultiplayerGame={() => {
-          lastBroadcastSigRef.current = '';
-          mpSession.sendCommand({ type: 'START_GAME' });
-        }}
-        t={t}
-        theme={settings.theme}
-      />
     </>
   );
 
@@ -4735,6 +5136,9 @@ const initializeAdMob = useCallback(async () => {
     if (!isHandTrayOpen) return null;
     const currentPlayerObj = playerHandToView ? (players.find(p => p.id === playerHandToView.id) || playerHandToView) : null;
     const cards = currentPlayerObj ? currentPlayerObj.hand : [];
+    const hideOtherHandCards = isMultiplayer && Boolean(
+      currentPlayerObj && !mpLocalControlledPlayers.some(p => p.id === currentPlayerObj.id)
+    );
     const isClosing = isHandClosing;
     const animClass = isClosing ? 'animate-hand-tray-exit' : 'animate-hand-tray-enter';
 
@@ -4951,7 +5355,28 @@ const initializeAdMob = useCallback(async () => {
 
               {/* Cards row using the EXACT same components as normal hand */}
               <div className="relative flex justify-center items-center py-2 gap-2 sm:gap-3 px-2">
-                {settings.mode === GameMode.DIGITAL ? (
+                {hideOtherHandCards ? (
+                  <div
+                    data-hidden-hand-count={cards.length}
+                    className="flex justify-center items-center gap-2 sm:gap-3"
+                  >
+                    {Array.from({ length: 4 }).map((_, slotIdx) => {
+                      if (slotIdx < cards.length) {
+                        return (
+                          <div
+                            key={`${currentPlayerObj?.id || 'hand'}-hidden-${slotIdx}`}
+                            data-hidden-hand-card="true"
+                            className="flex-none transition-transform hover:-translate-y-2 duration-200 origin-bottom animate-card-hand-subtle"
+                            style={{ zIndex: slotIdx }}
+                          >
+                            <PlayingCard card={null} isFaceDown={true} size="base" className="shadow-lg" style={settings.cardStyle} />
+                          </div>
+                        );
+                      }
+                      return renderActiveSlot(slotIdx);
+                    })}
+                  </div>
+                ) : settings.mode === GameMode.DIGITAL ? (
                   Array.from({ length: 4 }).map((_, slotIdx) => {
                     const cardInSlot = cards.find(c => c.roundIndex === slotIdx) ?? (cards.every(c => c.roundIndex === undefined) ? cards[slotIdx] : undefined);
                     if (cardInSlot) {
@@ -5014,14 +5439,19 @@ const initializeAdMob = useCallback(async () => {
         <SettingsPanel
           isOpen={true}
           hideHeader={true}
-          disabled={false}
+          disabled={isMpClient}
+          lockedLabel={mpHostSettingsLabel}
           settings={settings}
           playerCount={players.length}
           t={t}
           onToggleOpen={() => {}}
           onOpenMoreSettings={() => { setIsSettingsOpen(false); setIsMoreSettingsOpen(true); }}
-          onSettingsChange={(key, val) => setSettings(prev => ({ ...prev, [key]: val }))}
+          onSettingsChange={(key, val) => {
+            if (isMpClient) return;
+            setSettings(prev => ({ ...prev, [key]: val }));
+          }}
           onCommitSettings={(newValues) => {
+            if (isMpClient) return;
             if (newValues) {
               setSettings(prev => ({ ...prev, ...newValues }));
             }
@@ -5029,6 +5459,17 @@ const initializeAdMob = useCallback(async () => {
         />
       </div>
     </div>
+  );
+  const renderMultiplayerHeaderIcon = (className = '') => (
+    <MultiplayerHeaderIcon
+      onClick={() => {
+        triggerHaptic('light');
+        setIsMpRoomInfoOpen(true);
+      }}
+      t={t}
+      theme={settings.theme}
+      className={className}
+    />
   );
   const renderQuitButton = (className = "ml-2 w-7 h-7 rounded-lg flex items-center justify-center text-slate-600 hover:text-slate-400 hover:bg-slate-800/60 transition-all active:scale-90") => (
     <button
@@ -5329,7 +5770,7 @@ const initializeAdMob = useCallback(async () => {
                 className="flex-1 min-h-0"
                 scrollClassName="p-6 space-y-6"
               >
-                {/* Prominent No More Ads Pass Card */}
+                {/* Prominent Premium Card */}
                 {hasNoAdsPass ? (
                   <div className="relative overflow-hidden rounded-2xl border border-emerald-400/40 bg-gradient-to-br from-emerald-950/90 to-slate-900/90 p-4 shadow-[0_8px_24px_rgba(16,185,129,0.16)] no-calm-override">
                     <div className="flex items-center gap-3">
@@ -5337,9 +5778,9 @@ const initializeAdMob = useCallback(async () => {
                         <Check size={20} strokeWidth={3} className="text-emerald-300" />
                       </div>
                       <div className="min-w-0">
-                        <h4 className="text-sm font-black text-emerald-200 uppercase tracking-wider">{t("Geen Reclame Actief")}</h4>
+                        <h4 className="text-sm font-black text-emerald-200 uppercase tracking-wider">{t("Premium Actief")}</h4>
                         <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
-                          {t("Alle advertenties zijn voor altijd uitgeschakeld. Je wisselt direct van thema en kaartstijl.")}
+                          {t("Geen advertenties en alle Premium thema's & kaartstijlen zijn ontgrendeld.")}
                         </p>
                       </div>
                     </div>
@@ -5353,13 +5794,13 @@ const initializeAdMob = useCallback(async () => {
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <h4 className="text-sm font-black text-white uppercase tracking-wide">{t("Geen Reclame Pas")}</h4>
+                          <h4 className="text-sm font-black text-white uppercase tracking-wide">{t("Premium")}</h4>
                           <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-200">
                             {t("Eenmalig • Voor altijd")}
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-300 leading-snug mt-1">
-                          {t("Steun de app met één aankoop en speel voor altijd zonder onderbrekingen.")}
+                          {t("Geen advertenties meer + exclusieve Bus & Fris thema's en Neon & Klassiek kaartstijlen.")}
                         </p>
                       </div>
                     </div>
@@ -5369,7 +5810,7 @@ const initializeAdMob = useCallback(async () => {
                       className="w-full py-3 rounded-xl bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 text-amber-950 font-black text-xs uppercase tracking-wider shadow-[0_4px_0_rgb(180,83,9)] hover:brightness-105 active:translate-y-0.5 active:shadow-none transition-all flex items-center justify-center gap-2 no-calm-override cursor-pointer"
                     >
                       <Crown size={14} strokeWidth={2.6} />
-                      <span>{t("Ontgrendel voor")} {noAdsPrice}</span>
+                      <span>{t("Ontgrendel Premium")} • {noAdsPrice}</span>
                     </button>
                     <button
                       type="button"
@@ -5381,25 +5822,6 @@ const initializeAdMob = useCallback(async () => {
                     </button>
                   </div>
                 )}
-                <div className="flex flex-col gap-3 w-full">
-                  <h4 className="text-white font-medium">{t("Online Multiplayer")}</h4>
-                  <p className="text-[11px] text-slate-400 leading-snug -mt-1">
-                    {t("Speel met iedereen op zijn eigen telefoon. Telefoons in de buurt worden automatisch gevonden.")}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMoreSettingsOpen(false);
-                      setIsPhraseEditorOpen(false);
-                      setPreviewDeckStyle(null);
-                      setIsMultiplayerModalOpen(true);
-                    }}
-                    className="w-full py-3 bg-slate-800/80 hover:bg-slate-700 text-slate-200 rounded-xl font-bold uppercase tracking-widest text-xs transition-colors shadow-inner border border-slate-700 flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
-                  >
-                    <Radio size={14} className={isMultiplayer ? 'text-emerald-300' : 'text-slate-300'} />
-                    {isMultiplayer ? t("Tafel openen") : t("Multiplayer starten")}
-                  </button>
-                </div>
                 <div className="flex flex-col gap-3 w-full">
                   <h4 className="text-white font-medium">{t("Taal / Language")}</h4>
                   <div className="flex gap-2">
@@ -5440,6 +5862,8 @@ const initializeAdMob = useCallback(async () => {
                   <div className="flex bg-slate-800/70 p-1 rounded-2xl gap-1 border border-slate-700/50">
                     {[UITheme.CLASSIC, UITheme.METRO, UITheme.CALM, UITheme.BEER].map(tName => {
                       const isActive = settings.theme === tName;
+                      const isPremiumTheme = PREMIUM_THEMES.has(tName);
+                      const isPremiumLocked = isPremiumTheme && !hasNoAdsPass;
                       let btnStyle = "";
                       if (isActive) {
                         if (tName === UITheme.CLASSIC) btnStyle = "bg-rose-500 text-white font-bold rounded-xl shadow-md border border-rose-400/20 shadow-rose-500/25";
@@ -5456,7 +5880,7 @@ const initializeAdMob = useCallback(async () => {
                         <button 
                           key={tName}
                           onPointerDown={() => {
-                            if (settings.theme === tName) return;
+                            if (settings.theme === tName || isPremiumLocked) return;
                             longPressTimerRef.current = setTimeout(() => {
                               const n = { ...settings, theme: tName };
                               setSettings(n);
@@ -5486,13 +5910,22 @@ const initializeAdMob = useCallback(async () => {
                               triggerHaptic('subtle');
                               return;
                             }
+                            if (isPremiumTheme) {
+                              openNoAdsPromo('manual');
+                              triggerHaptic('subtle');
+                              return;
+                            }
                             setThemeToUnlock(tName);
                             triggerHaptic('subtle');
                           }}
                           className={`flex-1 py-1.5 text-xs capitalize transition-all flex items-center justify-center gap-1 ${btnStyle}`}
                         >
                           {t(tName)}
-                          {!isActive && !hasNoAdsPass && <Video size={10} className="text-amber-400 shrink-0" />}
+                          {!isActive && !hasNoAdsPass && (
+                            isPremiumTheme
+                              ? <Crown size={10} className="text-amber-300 shrink-0" />
+                              : <Video size={10} className="text-amber-400 shrink-0" />
+                          )}
                         </button>
                       );
                     })}
@@ -5547,13 +5980,17 @@ const initializeAdMob = useCallback(async () => {
                 <div className="flex flex-col gap-3 w-full pt-2">
                   <h4 className="text-white font-medium mb-1">{t("Kaartstijl")}</h4>
                   <div className="grid grid-cols-2 gap-3">
-                    {[CardStyle.MODERN, CardStyle.DARK, CardStyle.CLASSIC, CardStyle.NEON].map((style) => (
+                    {[CardStyle.MODERN, CardStyle.DARK, CardStyle.CLASSIC, CardStyle.NEON].map((style) => {
+                      const isFreeDefaultStyle = style === CardStyle.MODERN;
+                      const isPremiumStyle = PREMIUM_CARD_STYLES.has(style);
+                      const isPremiumLocked = isPremiumStyle && !hasNoAdsPass;
+                      return (
                       <div
                         key={style}
                         role="button"
                         tabIndex={0}
                         onPointerDown={() => {
-                          if (settings.cardStyle === style) return;
+                          if (settings.cardStyle === style || isPremiumLocked) return;
                           longPressTimerRef.current = setTimeout(() => {
                             const n = { ...settings, cardStyle: style };
                             setSettings(n);
@@ -5576,10 +6013,15 @@ const initializeAdMob = useCallback(async () => {
                         }}
                         onClick={async () => {
                           if (settings.cardStyle === style) return;
-                          if (hasNoAdsPass) {
+                          if (isFreeDefaultStyle || hasNoAdsPass) {
                             const n = { ...settings, cardStyle: style };
                             setSettings(n);
                             queueStorageWrite(GAME_SETTINGS_KEY, JSON.stringify(n), 'instellingen');
+                            triggerHaptic('subtle');
+                            return;
+                          }
+                          if (isPremiumStyle) {
+                            openNoAdsPromo('manual');
                             triggerHaptic('subtle');
                             return;
                           }
@@ -5588,10 +6030,16 @@ const initializeAdMob = useCallback(async () => {
                         }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
-                            if (hasNoAdsPass) {
+                            if (settings.cardStyle === style) return;
+                            if (isFreeDefaultStyle || hasNoAdsPass) {
                               const n = { ...settings, cardStyle: style };
                               setSettings(n);
                               queueStorageWrite(GAME_SETTINGS_KEY, JSON.stringify(n), 'instellingen');
+                              triggerHaptic('subtle');
+                              return;
+                            }
+                            if (isPremiumStyle) {
+                              openNoAdsPromo('manual');
                               triggerHaptic('subtle');
                               return;
                             }
@@ -5612,9 +6060,11 @@ const initializeAdMob = useCallback(async () => {
                         >
                           <Eye size={12} className="text-white" />
                         </button>
-                        {settings.cardStyle !== style && !hasNoAdsPass && (
-                          <div className="absolute top-2 right-2 bg-slate-800/80 rounded-full p-1 border border-slate-600 shadow-lg flex items-center gap-1">
-                            <Video size={12} className="text-amber-400" />
+                        {settings.cardStyle !== style && !isFreeDefaultStyle && !hasNoAdsPass && (
+                          <div className={`absolute top-2 right-2 bg-slate-800/80 rounded-full p-1 border shadow-lg flex items-center gap-1 ${isPremiumStyle ? 'border-amber-400/50' : 'border-slate-600'}`}>
+                            {isPremiumStyle
+                              ? <Crown size={12} className="text-amber-300" />
+                              : <Video size={12} className="text-amber-400" />}
                           </div>
                         )}
                         <div className="scale-[0.55] h-16 flex items-center justify-center">
@@ -5626,7 +6076,8 @@ const initializeAdMob = useCallback(async () => {
                             style === CardStyle.CLASSIC ? "Klassiek" : "Neon")}
                         </span>
                         </div>
-                      ))}
+                      );
+                    })}
                   </div>
                   {/* Full-width Galaxy Card Style Button (only visible if unlocked) */}
                   {(isGalaxyUnlocked || settings.cardStyle === CardStyle.GALAXY) && (() => {
@@ -5675,24 +6126,58 @@ const initializeAdMob = useCallback(async () => {
                     );
                   })()}
                 </div>
+                <div className="flex flex-col gap-3 w-full pt-2">
+                  <h4 className="text-white font-medium">{t("Online Multiplayer")}</h4>
+                  <p className="text-[11px] text-slate-400 leading-snug -mt-1">
+                    {t("Speel met iedereen op zijn eigen telefoon. Telefoons in de buurt worden automatisch gevonden.")}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMoreSettingsOpen(false);
+                      setIsPhraseEditorOpen(false);
+                      setPreviewDeckStyle(null);
+                      if (isMultiplayerActive) {
+                        handleLeaveMultiplayerRoom();
+                      } else {
+                        triggerHaptic('medium');
+                        startAutoMultiplayer();
+                      }
+                    }}
+                    className="w-full py-3 bg-slate-800/80 hover:bg-slate-700 text-slate-200 rounded-xl font-bold uppercase tracking-widest text-xs transition-colors shadow-inner border border-slate-700 flex items-center justify-center gap-2 active:scale-95 cursor-pointer"
+                  >
+                    <Radio size={14} className={isMultiplayerActive ? 'text-red-300' : 'text-slate-300'} />
+                    {isMultiplayerActive ? t("Tafel verlaten") : t("Multiplayer starten")}
+                  </button>
+                </div>
                 {/* Bus Pakjes / Decks Slider */}
                 <div className="flex flex-col gap-2 w-full pt-2">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-white font-medium text-sm sm:text-base">{t("Bus Pakjes")}</h4>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h4 className="text-white font-medium text-sm sm:text-base">{t("Bus Pakjes")}</h4>
+                      {isMpClient && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-800 border border-slate-600/60 text-[10px] font-bold uppercase tracking-wider text-slate-300 shrink-0">
+                          <Crown size={10} className="text-amber-400" aria-label={t("Host")} />
+                          <span className="truncate max-w-[100px]">{mpHostName || t("Host")}</span>
+                        </span>
+                      )}
+                    </div>
                     <button
                       type="button"
+                      disabled={isMpClient}
                       onClick={() => {
+                        if (isMpClient) return;
                         const next = ((Math.round(draftBusDecks)) % 5) + 1;
                         setDraftBusDecks(next);
                         setSettings(prev => ({ ...prev, busDecks: next }));
                         triggerHaptic('subtle');
                       }}
-                      className="text-xs sm:text-sm font-black text-white px-2 py-0.5 rounded-lg border bg-slate-800 border-slate-700 active:scale-95 transition-all cursor-pointer"
+                      className="text-xs sm:text-sm font-black text-white px-2 py-0.5 rounded-lg border bg-slate-800 border-slate-700 active:scale-95 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {Math.round(draftBusDecks)}
                     </button>
                   </div>
-                  <div className="relative w-full h-5 flex items-center">
+                  <div className={`relative w-full h-5 flex items-center ${isMpClient ? 'opacity-65 pointer-events-none select-none' : ''}`} aria-disabled={isMpClient || undefined}>
                     {/* Track background */}
                     <div className="absolute inset-x-0 h-2 bg-slate-800 rounded-lg overflow-hidden flex items-center border border-white/10">
                       {/* Active fill */}
@@ -5741,14 +6226,15 @@ const initializeAdMob = useCallback(async () => {
                       min={1} 
                       max={5} 
                       step="any"
+                      disabled={isMpClient}
                       value={draftBusDecks}
-                      onMouseDown={() => setIsBusDecksDragging(true)}
-                      onTouchStart={() => setIsBusDecksDragging(true)}
+                      onMouseDown={() => { if (!isMpClient) setIsBusDecksDragging(true); }}
+                      onTouchStart={() => { if (!isMpClient) setIsBusDecksDragging(true); }}
                       onChange={(e) => handleBusDecksChange(parseFloat(e.target.value))}
                       onInput={(e) => handleBusDecksChange(parseFloat((e.target as HTMLInputElement).value))}
                       onMouseUp={handleBusDecksCommit}
                       onTouchEnd={handleBusDecksCommit}
-                      className="custom-slider-invisible absolute inset-0 z-40 cursor-grab active:cursor-grabbing"
+                      className="custom-slider-invisible absolute inset-0 z-40 cursor-grab active:cursor-grabbing disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
@@ -5954,18 +6440,27 @@ const initializeAdMob = useCallback(async () => {
 
                   {/* Action Footer */}
                   <div className="p-6 border-t border-slate-800 shrink-0">
+                    {(() => {
+                      const isPreviewPremiumLocked = !hasNoAdsPass && PREMIUM_CARD_STYLES.has(previewDeckStyle);
+                      return (
                     <button
                       onClick={() => {
                         if (settings.cardStyle === previewDeckStyle) {
                           handleDeckPreviewBack();
                           return;
                         }
-                        if (previewDeckStyle === CardStyle.GALAXY || hasNoAdsPass) {
+                        if (previewDeckStyle === CardStyle.MODERN || previewDeckStyle === CardStyle.GALAXY || hasNoAdsPass) {
                           const n = { ...settings, cardStyle: previewDeckStyle };
                           setSettings(n);
                           queueStorageWrite(GAME_SETTINGS_KEY, JSON.stringify(n), 'instellingen');
                           triggerHaptic('subtle');
                           handleDeckPreviewBack();
+                          return;
+                        }
+                        if (isPreviewPremiumLocked) {
+                          handleDeckPreviewBack();
+                          openNoAdsPromo('manual');
+                          triggerHaptic('subtle');
                           return;
                         }
                         setStyleToUnlock(previewDeckStyle);
@@ -5974,13 +6469,20 @@ const initializeAdMob = useCallback(async () => {
                       className={`w-full py-3 rounded-xl font-bold uppercase tracking-wider text-xs transition-all active:scale-95 flex items-center justify-center gap-2 shadow-md ${
                         settings.cardStyle === previewDeckStyle
                           ? 'bg-slate-800 text-slate-400 border border-slate-700 cursor-pointer hover:bg-slate-700'
-                          : 'bg-gradient-to-r from-red-600 to-red-800 hover:from-red-500 hover:to-red-700 text-white border border-red-500/30 cursor-pointer'
+                          : isPreviewPremiumLocked
+                            ? 'bg-gradient-to-r from-amber-300 via-amber-400 to-amber-500 text-amber-950 border border-amber-200/60 cursor-pointer'
+                            : 'bg-gradient-to-r from-red-600 to-red-800 hover:from-red-500 hover:to-red-700 text-white border border-red-500/30 cursor-pointer'
                       }`}
                     >
                       {settings.cardStyle === previewDeckStyle ? (
                         t("Huidige stijl")
-                      ) : previewDeckStyle === CardStyle.GALAXY || hasNoAdsPass ? (
+                      ) : previewDeckStyle === CardStyle.MODERN || previewDeckStyle === CardStyle.GALAXY || hasNoAdsPass ? (
                         t("Selecteer stijl")
+                      ) : isPreviewPremiumLocked ? (
+                        <>
+                          <Crown size={16} className="text-amber-950" />
+                          {t("Ontgrendel met Premium")}
+                        </>
                       ) : (
                         <>
                           <Video size={16} className="text-amber-400" />
@@ -5988,6 +6490,8 @@ const initializeAdMob = useCallback(async () => {
                         </>
                       )}
                     </button>
+                      );
+                    })()}
                   </div>
                 </div>
               )}
@@ -6122,19 +6626,21 @@ const initializeAdMob = useCallback(async () => {
           <p className="text-slate-400 text-xs font-bold uppercase tracking-[0.3em] ml-1 neon-text"></p>
           </div>
           <div className="flex items-center gap-2 shrink-0 mt-1.5">
-            {isMultiplayer && (
-            <button
-              type="button"
-              onClick={() => setIsMultiplayerModalOpen(true)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border font-black text-[10px] uppercase tracking-wider shadow-lg backdrop-blur-md active:scale-95 transition-all cursor-pointer ${
-                isMultiplayer
-                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
-                  : 'border-white/20 bg-white/10 hover:bg-white/15 text-slate-100'
-              }`}
-            >
-              <Radio size={12} className={isMultiplayer ? 'text-emerald-300' : 'text-slate-200'} strokeWidth={2.5} />
-              <span>{t("Multiplayer")}</span>
-            </button>
+            {isMultiplayerActive && mpRoomCode && (
+              <button
+                type="button"
+                onClick={copyRoomCode}
+                aria-label={t('Kopieer uitnodigingslink')}
+                title={t('Kamercode')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/20 bg-slate-950/60 hover:bg-slate-900/80 text-white font-mono font-black text-xs tracking-[0.18em] shadow-lg backdrop-blur-md active:scale-95 transition-all cursor-pointer"
+              >
+                <span>{mpRoomCode}</span>
+                {mpCodeCopied ? (
+                  <Check size={12} className="text-emerald-400 shrink-0" />
+                ) : (
+                  <Copy size={12} className="text-slate-300 shrink-0" />
+                )}
+              </button>
             )}
             {!hasNoAdsPass && (
               <button
@@ -6143,7 +6649,7 @@ const initializeAdMob = useCallback(async () => {
                 className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-amber-300/45 bg-gradient-to-r from-amber-400/15 to-amber-600/20 hover:from-amber-400/25 hover:to-amber-600/30 text-amber-200 font-black text-[10px] uppercase tracking-wider shadow-[0_6px_20px_rgba(245,158,11,0.18)] backdrop-blur-md active:scale-95 transition-all no-calm-override cursor-pointer"
               >
                 <Crown size={12} className="text-amber-300 shrink-0" strokeWidth={2.5} />
-                <span>{t("Geen reclame")}</span>
+                <span>{t("Premium")}</span>
               </button>
             )}
           </div>
@@ -6151,38 +6657,42 @@ const initializeAdMob = useCallback(async () => {
         {nearbySuggestion && (
           <div
             role="status"
-            className="flex-none mb-3 flex items-center gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 backdrop-blur-md px-3.5 py-2.5 shadow-lg animate-in slide-in-from-top-2 duration-500"
+            className="flex-none mb-3 flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 rounded-2xl border border-emerald-400/40 bg-emerald-500/10 backdrop-blur-md px-3.5 py-2.5 shadow-lg animate-in slide-in-from-top-2 duration-500"
           >
-            <span className="relative flex h-8 w-8 shrink-0 items-center justify-center">
-              <span className="mp-radar-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400/40" />
-              <Radio size={16} className="relative text-emerald-300" />
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-black text-white truncate">
-                {nearbySuggestion.name}{' '}
-                {nearbySuggestion.isLobby ? t("heeft een tafel in de buurt") : t("speelt ook Bussen in de buurt")}
-              </p>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-200/80">
-                {t("Samen spelen op eigen telefoon?")}
-              </p>
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <span className="relative flex h-8 w-8 shrink-0 items-center justify-center">
+                <span className="mp-radar-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400/40" />
+                <Radio size={16} className="relative text-emerald-300" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-black text-white leading-snug break-words">
+                  {nearbySuggestion.name}{' '}
+                  {nearbySuggestion.isLobby ? t("heeft een tafel in de buurt") : t("speelt ook Bussen in de buurt")}
+                </p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-200/80 leading-snug">
+                  {t("Samen spelen op eigen telefoon?")}
+                </p>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setDismissedNearbyIds(prev => [...prev, nearbySuggestion.id])}
-              className="shrink-0 px-2 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider text-slate-300 hover:text-white cursor-pointer"
-            >
-              {t("Niet nu")}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('medium');
-                setIsMultiplayerModalOpen(true);
-              }}
-              className="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-md active:scale-95 cursor-pointer"
-            >
-              {t("Verbinden")}
-            </button>
+            <div className="flex items-center justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setDismissedNearbyIds(prev => [...prev, nearbySuggestion.id])}
+                className="shrink-0 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-wider text-slate-300 hover:text-white cursor-pointer"
+              >
+                {t("Niet nu")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('medium');
+                  startAutoMultiplayer();
+                }}
+                className="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[10px] font-black uppercase tracking-wider shadow-md active:scale-95 cursor-pointer"
+              >
+                {t("Verbinden")}
+              </button>
+            </div>
           </div>
         )}
         <div className="flex-1 flex flex-col min-h-0 mb-4 glass-panel rounded-3xl shadow-2xl overflow-hidden transition-all duration-500 hover:shadow-red-900/20">
@@ -6208,15 +6718,45 @@ const initializeAdMob = useCallback(async () => {
               </span>
               {t("Spelers")}
             </h2>
-            {players.length >= 10 && (
-              <span 
-                className="inline-block text-[10px] font-bold px-2 py-1 rounded-lg border select-none transition-all duration-300 animate-pop text-slate-300 bg-slate-800 border-slate-700"
-              >
-                {players.length}/12
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {isMultiplayerActive && (
+                mpStatus === 'connected' && mpBrokerCount > 0 ? (
+                  <span
+                    aria-label={t('Verbonden')}
+                    title={t('Verbonden')}
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-full bg-emerald-500/15 border border-emerald-400/35"
+                  >
+                    <Wifi size={14} className="text-emerald-400" />
+                  </span>
+                ) : (
+                  <span
+                    aria-label={t('Verbinden...')}
+                    title={t('Verbinden...')}
+                    className="relative inline-flex items-center justify-center w-7 h-7 rounded-full bg-amber-500/15 border border-amber-400/35"
+                  >
+                    <span className="animate-ping absolute inline-flex h-5 w-5 rounded-full bg-amber-400/50" />
+                    <Radio size={14} className="relative text-amber-300" />
+                  </span>
+                )
+              )}
+              {players.length >= 10 && (
+                <span 
+                  className="inline-block text-[10px] font-bold px-2 py-1 rounded-lg border select-none transition-all duration-300 animate-pop text-slate-300 bg-slate-800 border-slate-700"
+                >
+                  {players.length}/12
+                </span>
+              )}
+            </div>
           </div>
-          {isMultiplayer ? (
+          {isMultiplayerActive && (
+            <MultiplayerInlineControls
+              roomCode={mpRoomCode}
+              onJoinRoom={joinMultiplayerByCode}
+              t={t}
+              theme={settings.theme}
+            />
+          )}
+          {isMultiplayerActive ? (
             <MultiplayerPlayerList
               participants={mpParticipants}
               players={players}
@@ -6226,6 +6766,14 @@ const initializeAdMob = useCallback(async () => {
               renderAvatar={renderPlayerListAvatar}
               onLeave={handleLeaveMultiplayerRoom}
               onRemove={(p) => (p.isGuest ? mpSession.removeGuest(p.playerId) : mpSession.kickParticipant(p.clientId))}
+              onRenameSelf={(name) => mpSession.updateLocalProfile({ name })}
+              onChangeAvatarSelf={() => {
+                photoTargetRef.current = 'mp-self';
+                setIsPhotoOptionsModalOpen(true);
+              }}
+              status={mpStatus}
+              error={mpError}
+              onRetry={startAutoMultiplayer}
               t={t}
               immunePlayerId={immunePlayerId}
               theme={settings.theme}
@@ -6255,12 +6803,15 @@ const initializeAdMob = useCallback(async () => {
           </div>
         )}
         <div className="flex-none space-y-3">
-          {!isMpClient && (
+          <input type="file" ref={fileInputCameraRef} hidden accept="image/*" capture="environment" onChange={handleImageSelect} />
+          <input type="file" ref={fileInputRef} hidden accept="image/*" onChange={handleImageSelect} />
+          {(!isMultiplayerActive || isMpHost) && (
           <div className="flex gap-2 h-14">
-            <input type="file" ref={fileInputCameraRef} hidden accept="image/*" capture="environment" onChange={handleImageSelect} />
-            <input type="file" ref={fileInputRef} hidden accept="image/*" onChange={handleImageSelect} />
             <button
-              onClick={() => setIsPhotoOptionsModalOpen(true)}
+              onClick={() => {
+                photoTargetRef.current = 'new-player';
+                setIsPhotoOptionsModalOpen(true);
+              }}
               className={`flex-none w-14 h-14 rounded-2xl border border-slate-700 transition-all shadow-lg flex items-center justify-center overflow-hidden active:scale-95 ${newPlayerImage ? 'bg-slate-800 ring-2 ring-green-500' : 'glass-panel hover:bg-slate-800'}`}
             >
               {newPlayerImage ? <img src={newPlayerImage} className="w-full h-full object-cover opacity-80" /> : <CameraIcon size={22} className="text-slate-300" />}
@@ -6268,7 +6819,7 @@ const initializeAdMob = useCallback(async () => {
             <input
               ref={inputRef}
               type="text"
-              placeholder={t("Naam...")}
+              placeholder={isMpHost ? t("Gast toevoegen...") : t("Naam...")}
               className="flex-1 min-w-0 h-full bg-slate-900/80 border border-slate-700 rounded-2xl px-4 text-white placeholder:text-slate-500 focus:outline-none focus:border-red-500 focus:ring-2 focus:ring-red-500/50 transition-all text-lg font-bold shadow-inner"
               value={newPlayerName}
               onChange={e => setNewPlayerName(e.target.value)}
@@ -6290,7 +6841,52 @@ const initializeAdMob = useCallback(async () => {
             </button>
           </div>
           )}
-          {settings.theme === UITheme.STARS ? (
+          {isMpClient ? (
+            <button
+              type="button"
+              onClick={handleToggleMpReady}
+              className={`no-calm-override w-full py-3.5 pl-8 pr-2.5 font-black text-sm sm:text-base tracking-[0.18em] uppercase active:scale-[0.98] transition-colors duration-150 flex items-center justify-between cursor-pointer ${
+                settings.theme === UITheme.METRO
+                  ? `rounded-none border-2 font-mono ${
+                      isMpLocalReady
+                        ? 'bg-emerald-300 border-emerald-200 text-slate-950 shadow-[4px_4px_0_rgba(0,0,0,0.8)]'
+                        : 'bg-slate-800 border-white text-white shadow-[4px_4px_0_rgba(0,0,0,0.8)]'
+                    }`
+                  : settings.theme === UITheme.BEER
+                  ? `rounded-2xl border ${
+                      isMpLocalReady
+                        ? 'bg-emerald-400 border-emerald-200 text-slate-950 shadow-[0_8px_25px_rgba(52,211,153,0.35)]'
+                        : 'bg-white/10 hover:bg-white/15 border-white/20 text-white'
+                    }`
+                  : `rounded-full border ${
+                      isMpLocalReady
+                        ? 'bg-emerald-400 border-emerald-200 text-slate-950 shadow-[0_8px_25px_rgba(52,211,153,0.35)]'
+                        : 'bg-white/10 hover:bg-white/15 border-white/20 text-white'
+                    }`
+              }`}
+            >
+              <span>{isMpLocalReady ? t("KLAAR ✓") : t("IK BEN KLAAR")}</span>
+              <div
+                className={`w-10 h-10 flex items-center justify-center transition-colors duration-150 ${
+                  settings.theme === UITheme.METRO
+                    ? 'rounded-none'
+                    : settings.theme === UITheme.BEER
+                    ? 'rounded-xl'
+                    : 'rounded-full'
+                } ${isMpLocalReady ? 'bg-black/15' : 'bg-white/15'}`}
+              >
+                <Check size={18} strokeWidth={3} />
+              </div>
+            </button>
+          ) : isMultiplayerActive && !isMpHost ? (
+            <button
+              type="button"
+              disabled
+              className="w-full py-3.5 px-6 rounded-full bg-white/10 border border-white/15 text-slate-300 font-black text-sm tracking-[0.18em] uppercase opacity-70 cursor-not-allowed"
+            >
+              {t("Verbinden...")}
+            </button>
+          ) : settings.theme === UITheme.STARS ? (
             <button
               onClick={handleSetupStartPress}
               disabled={setupStartDisabled}
@@ -6361,13 +6957,19 @@ const initializeAdMob = useCallback(async () => {
           )}
           <SettingsPanel
             isOpen={isSettingsOpen}
+            disabled={isMpClient}
+            lockedLabel={mpHostSettingsLabel}
             settings={settings}
             playerCount={players.length}
             t={t}
             onToggleOpen={() => setIsSettingsOpen(!isSettingsOpen)}
             onOpenMoreSettings={() => setIsMoreSettingsOpen(true)}
-            onSettingsChange={(key, val) => setSettings(prev => ({ ...prev, [key]: val }))}
+            onSettingsChange={(key, val) => {
+              if (isMpClient) return;
+              setSettings(prev => ({ ...prev, [key]: val }));
+            }}
             onCommitSettings={(newValues) => {
+              if (isMpClient) return;
               if (newValues) {
                 setSettings(prev => ({ ...prev, ...newValues }));
               }
@@ -6390,8 +6992,18 @@ const initializeAdMob = useCallback(async () => {
   }
   if (phase === GamePhase.ROUNDS_1_4) {
     const activePlayerSuits = new Set(activePlayer.hand.map(c => c.suit));
+    const hideActiveOtherHand = isMultiplayer && Boolean(
+      activePlayer && !mpLocalControlledPlayers.some(p => p.id === activePlayer.id)
+    );
     const missingSuit = ALL_SUITS.find(s => !activePlayerSuits.has(s));
     const canAttemptDisco = roundStep === RoundStep.SUIT && activePlayerSuits.size === 3 && !!missingSuit;
+    const roundGuessKey = `guess:${roundStep}:${activePlayer?.id ?? ''}:${activePlayer?.hand.length ?? 0}`;
+    const isRoundGuessLocked = Boolean(
+      isMultiplayer &&
+        (mpPendingActionKey === roundGuessKey || (activePlayer && activePlayer.hand.length >= roundStep))
+    );
+    const roundNextKey = `next:${roundStep}:${activePlayerIndex}:${lastDrawnCard?.id ?? ''}`;
+    const isRoundNextLocked = Boolean(isMultiplayer && mpPendingActionKey === roundNextKey);
     if (isWaitingForNextPlayer) {
       return (
         <>
@@ -6463,7 +7075,12 @@ const initializeAdMob = useCallback(async () => {
               onPointerLeave={handleAvatarPointerUpOrLeave}
             />
             <div className="overflow-hidden">
-              <ThemeLabel text={t("Aan de beurt")} theme={settings.theme} size="sm" variant="simple" />
+              <ThemeLabel
+                text={isMultiplayer && mpLocalPlayerId && activePlayer?.id === mpLocalPlayerId ? t("Jouw beurt") : t("Aan de beurt")}
+                theme={settings.theme}
+                size="sm"
+                variant="simple"
+              />
               <div className="flex items-center gap-1.5">
                 <p className="font-bold text-white text-lg leading-none truncate max-w-[120px] drop-shadow-md">{activePlayer?.name}</p>
                 {activePlayer?.isImmune && <Shield size={14} className="text-yellow-400 shrink-0" />}
@@ -6476,6 +7093,7 @@ const initializeAdMob = useCallback(async () => {
               <span className="text-[9px] text-slate-400 uppercase font-bold tracking-wider">{t("Slokken gedronken")}</span>
               <span className="text-red-400 font-black font-mono text-lg leading-none drop-shadow-sm"><CupSoda size={12} className="inline mr-1 mb-0.5" />{activePlayer?.drinksTaken}</span>
             </div>
+            {renderMultiplayerHeaderIcon()}
             {renderQuitButton()}
           </div>
         </div>
@@ -6493,7 +7111,36 @@ const initializeAdMob = useCallback(async () => {
             {settings.theme === UITheme.CLASSIC && <div className="absolute inset-0 bg-[#0f172a]/50 mix-blend-overlay"></div>}
             <p className="relative text-center text-slate-400 text-[10px] uppercase font-bold tracking-widest mb-2 opacity-70">{t("Huidige Hand")}</p>
             <div className="relative flex justify-center items-center py-2 gap-2 sm:gap-3 px-2">
-              {settings.mode === GameMode.DIGITAL ? (
+              {hideActiveOtherHand ? (
+                <div
+                  data-hidden-hand-count={activePlayer.hand.length}
+                  className="flex justify-center items-center gap-2 sm:gap-3"
+                >
+                  {Array.from({ length: 4 }).map((_, idx) => {
+                    const currentCardsCount = activePlayer.hand.length;
+                    const isObtained = idx < currentCardsCount;
+                    const isCurrent = idx === currentCardsCount && !feedback;
+                    if (isObtained) {
+                      const isNewlyAdded = !!lastDrawnCard && idx === currentCardsCount - 1;
+                      const animClass = isNewlyAdded ? 'animate-card-hand-slot-in' : 'animate-card-hand-subtle';
+                      return (
+                        <div
+                          key={`${activePlayer.id}-hidden-${idx}`}
+                          data-hidden-hand-card="true"
+                          className={`flex-none transition-transform hover:-translate-y-2 duration-200 origin-bottom ${animClass}`}
+                          style={{ zIndex: idx }}
+                        >
+                          <PlayingCard card={null} isFaceDown={true} size="base" className="shadow-lg" style={settings.cardStyle} />
+                        </div>
+                      );
+                    } else if (isCurrent) {
+                      return renderActiveSlot(idx);
+                    } else {
+                      return null;
+                    }
+                  })}
+                </div>
+              ) : settings.mode === GameMode.DIGITAL ? (
                 Array.from({ length: 4 }).map((_, idx) => {
                   const digitalCards = activePlayer.hand.filter(c => !c.id.startsWith('physical'));
                   const currentCardsCount = digitalCards.length;
@@ -6570,8 +7217,8 @@ const initializeAdMob = useCallback(async () => {
               </div>
               <h2 className="text-3xl font-black text-white mt-3 drop-shadow-xl neon-text">
                 {roundStep === 1 && t("Rood of Zwart?")}
-                {roundStep === 2 && (activePlayer?.hand?.[0] ? `${t("Hoger of Lager dan")} ${getFullRankName(activePlayer.hand[0].rank, t)}?` : t("Hoger of Lager?"))}
-                {roundStep === 3 && (activePlayer?.hand?.[0] && activePlayer?.hand?.[1] ? `${t("Binnen of Buiten")} ${getFullRankName(activePlayer.hand[0].rank, t)} ${t("en")} ${getFullRankName(activePlayer.hand[1].rank, t)}?` : t("Binnen of Buiten?"))}
+                {roundStep === 2 && (!hideActiveOtherHand && activePlayer?.hand?.[0] ? `${t("Hoger of Lager dan")} ${getFullRankName(activePlayer.hand[0].rank, t)}?` : t("Hoger of Lager?"))}
+                {roundStep === 3 && (!hideActiveOtherHand && activePlayer?.hand?.[0] && activePlayer?.hand?.[1] ? `${t("Binnen of Buiten")} ${getFullRankName(activePlayer.hand[0].rank, t)} ${t("en")} ${getFullRankName(activePlayer.hand[1].rank, t)}?` : t("Binnen of Buiten?"))}
                 {roundStep === 4 && t("Hetzelfde Teken?")}
               </h2>
             </div>
@@ -6605,8 +7252,9 @@ const initializeAdMob = useCallback(async () => {
               {renderFeedbackBanner()}
               {mpCanActRound ? (
                 <button
-                  onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_NEXT_PLAYER' }) : dispatchGameEvent({ type: 'NEXT_PLAYER' })}
-                  className="w-full bg-white hover:bg-slate-100 text-slate-900 py-4 rounded-2xl font-black text-lg shadow-lg active:scale-95 transition-transform flex items-center justify-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-300 delay-100 fill-mode-both"
+                  disabled={isRoundNextLocked}
+                  onClick={() => isMultiplayer ? sendLockedMpCommand(roundNextKey, { type: 'ROUND_NEXT_PLAYER' }) : dispatchGameEvent({ type: 'NEXT_PLAYER' })}
+                  className="w-full bg-white hover:bg-slate-100 text-slate-900 py-4 rounded-2xl font-black text-lg shadow-lg active:scale-95 transition-transform flex items-center justify-center gap-2 animate-in fade-in slide-in-from-bottom-2 duration-300 delay-100 fill-mode-both disabled:opacity-50"
                 >
                   {t("Volgende")} <ArrowRight size={20} strokeWidth={3} />
                 </button>
@@ -6637,8 +7285,8 @@ const initializeAdMob = useCallback(async () => {
               <div className="grid grid-cols-2 gap-3">
                 {roundStep === 1 && (
                   <>
-                    <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'RED' }) : handleDigitalGuess('RED')} className={getGuessBtnClasses('RED')}>{t("ROOD")}</button>
-                    <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'BLACK' }) : handleDigitalGuess('BLACK')} className={getGuessBtnClasses('BLACK')}>{t("ZWART")}</button>
+                    <button disabled={isRoundGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'RED' }) : handleDigitalGuess('RED')} className={`${getGuessBtnClasses('RED')} disabled:opacity-50`}>{t("ROOD")}</button>
+                    <button disabled={isRoundGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'BLACK' }) : handleDigitalGuess('BLACK')} className={`${getGuessBtnClasses('BLACK')} disabled:opacity-50`}>{t("ZWART")}</button>
                   </>
                 )}
                 {roundStep === 2 && (() => {
@@ -6648,19 +7296,20 @@ const initializeAdMob = useCallback(async () => {
                     <>
                       <div className="col-span-2 flex justify-center">
                         <button 
-                          type="button" 
-                          onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'EQUAL' }) : handleDigitalGuess('EQUAL')} 
-                          className={getGuessBtnClasses('EQUAL')}
+                          type="button"
+                          disabled={isRoundGuessLocked}
+                          onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'EQUAL' }) : handleDigitalGuess('EQUAL')} 
+                          className={`${getGuessBtnClasses('EQUAL')} disabled:opacity-50`}
                         >
                           <Equal size={15} strokeWidth={2.5} />
                           <span>{t("GELIJK")}{cardText ? ` (${cardText})` : ''}</span>
                         </button>
                       </div>
-                      <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'HIGHER' }) : handleDigitalGuess('HIGHER')} className={getGuessBtnClasses('HIGHER')}>
+                      <button disabled={isRoundGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'HIGHER' }) : handleDigitalGuess('HIGHER')} className={`${getGuessBtnClasses('HIGHER')} disabled:opacity-50`}>
                         <ChevronUp size={24} strokeWidth={3} />
                         <span>{t("HOGER")}</span>
                       </button>
-                      <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'LOWER' }) : handleDigitalGuess('LOWER')} className={getGuessBtnClasses('LOWER')}>
+                      <button disabled={isRoundGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'LOWER' }) : handleDigitalGuess('LOWER')} className={`${getGuessBtnClasses('LOWER')} disabled:opacity-50`}>
                         <ChevronDown size={24} strokeWidth={3} />
                         <span>{t("LAGER")}</span>
                       </button>
@@ -6677,19 +7326,20 @@ const initializeAdMob = useCallback(async () => {
                     <>
                       <div className="col-span-2 flex justify-center">
                         <button 
-                          type="button" 
-                          onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'ON_IT' }) : handleDigitalGuess('ON_IT')} 
-                          className={getGuessBtnClasses('ON_IT')}
+                          type="button"
+                          disabled={isRoundGuessLocked}
+                          onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'ON_IT' }) : handleDigitalGuess('ON_IT')} 
+                          className={`${getGuessBtnClasses('ON_IT')} disabled:opacity-50`}
                         >
                           <Target size={15} strokeWidth={2.5} />
                           <span>{t("EROP")}{boundaryText ? ` (${boundaryText})` : ''}</span>
                         </button>
                       </div>
-                      <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'BETWEEN' }) : handleDigitalGuess('BETWEEN')} className={getGuessBtnClasses('BETWEEN')}>
+                      <button disabled={isRoundGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'BETWEEN' }) : handleDigitalGuess('BETWEEN')} className={`${getGuessBtnClasses('BETWEEN')} disabled:opacity-50`}>
                         <Minimize2 size={20} strokeWidth={3} />
                         <span>{t("BINNEN")}</span>
                       </button>
-                      <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'OUTSIDE' }) : handleDigitalGuess('OUTSIDE')} className={getGuessBtnClasses('OUTSIDE')}>
+                      <button disabled={isRoundGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'OUTSIDE' }) : handleDigitalGuess('OUTSIDE')} className={`${getGuessBtnClasses('OUTSIDE')} disabled:opacity-50`}>
                         <Maximize2 size={20} strokeWidth={3} />
                         <span>{t("BUITEN")}</span>
                       </button>
@@ -6698,18 +7348,19 @@ const initializeAdMob = useCallback(async () => {
                 })()}
                 {roundStep === 4 && (
                   <>
-                    <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'MATCH' }) : handleDigitalGuess('MATCH')} className={getGuessBtnClasses('MATCH')}>
+                    <button disabled={isRoundGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'MATCH' }) : handleDigitalGuess('MATCH')} className={`${getGuessBtnClasses('MATCH')} disabled:opacity-50`}>
                       <Equal size={22} strokeWidth={3} />
                       <span>{t("ZELFDE")}</span>
                     </button>
-                    <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_GUESS', guess: 'NO_MATCH' }) : handleDigitalGuess('NO_MATCH')} className={getGuessBtnClasses('NO_MATCH')}>
+                    <button disabled={isRoundGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_GUESS', guess: 'NO_MATCH' }) : handleDigitalGuess('NO_MATCH')} className={`${getGuessBtnClasses('NO_MATCH')} disabled:opacity-50`}>
                       <Shuffle size={20} strokeWidth={3} />
                       <span>{t("ANDERS")}</span>
                     </button>
                     {canAttemptDisco && (
                       <button
-                        onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'ROUND_DISCO' }) : handleDiscoAttempt()}
-                        className={`col-span-2 relative overflow-hidden border-2 border-white/20 rounded-2xl font-black text-white text-lg shadow-[0_10px_30px_rgba(236,72,153,0.35)] active:scale-95 transition-transform ${settings.theme === UITheme.METRO ? 'rounded-none shadow-[4px_4px_0_rgba(0,0,0,0.8)]' : ''}`}
+                        disabled={isRoundGuessLocked}
+                        onClick={() => isMultiplayer ? sendLockedMpCommand(roundGuessKey, { type: 'ROUND_DISCO' }) : handleDiscoAttempt()}
+                        className={`col-span-2 relative overflow-hidden border-2 border-white/20 rounded-2xl font-black text-white text-lg shadow-[0_10px_30px_rgba(236,72,153,0.35)] active:scale-95 transition-transform disabled:opacity-50 ${settings.theme === UITheme.METRO ? 'rounded-none shadow-[4px_4px_0_rgba(0,0,0,0.8)]' : ''}`}
                         style={{
                           background: 'linear-gradient(90deg, #f472b6, #7c3aed, #22d3ee, #f97316, #f472b6, #7c3aed, #22d3ee, #f97316, #f472b6)',
                           backgroundSize: '200% 100%',
@@ -6914,7 +7565,7 @@ const initializeAdMob = useCallback(async () => {
         {renderMultiplayerGlobals()}
         {/* Match Modal (multiplayer: ONLY shown on phone(s) owning matching cards!) */}
         <PyramidMatchModal
-          pendingMatches={mpFilteredPendingMatches}
+          pendingMatches={mpEffectivePendingMatches}
           players={players}
           cardStyle={settings.cardStyle}
           theme={settings.theme}
@@ -6922,7 +7573,7 @@ const initializeAdMob = useCallback(async () => {
           isClosing={isMatchModalClosing}
           alwaysShowTargets={isMultiplayer}
           requireTargetSelection={isMultiplayer}
-          canDismiss={!isMultiplayer || isMpHost}
+          localPlayerId={mpLocalPlayerId}
           onResolveMatch={(sourceId, targetId) => {
             if (isMultiplayer) {
               if (!isMpHost) {
@@ -6932,14 +7583,22 @@ const initializeAdMob = useCallback(async () => {
                 type: 'PYRAMID_RESOLVE_MATCH',
                 sourcePlayerId: sourceId,
                 targetPlayerId: targetId,
+                cardId: mpDistributeSelection?.card.id,
               });
+              if (mpDistributeSelection) {
+                setMpDistributeSelection(null);
+              }
             } else {
               resolveMatch(sourceId, targetId);
             }
           }}
           onDismiss={() => {
             if (isMultiplayer) {
-              mpSession.sendCommand({ type: 'PYRAMID_DISMISS_MATCH' });
+              if (mpDistributeSelection) {
+                setMpDistributeSelection(null);
+              } else {
+                mpSession.sendCommand({ type: 'PYRAMID_DISMISS_MATCH' });
+              }
             } else {
               dismissMatchModal();
             }
@@ -6948,23 +7607,12 @@ const initializeAdMob = useCallback(async () => {
           getSipsText={getSipsText}
         />
         {isMultiplayer && pendingMatches && !mpFilteredPendingMatches && !isBusCrashing && (
-          <div className="fixed bottom-28 left-1/2 -translate-x-1/2 z-[75] px-4 w-full max-w-sm pointer-events-none">
+          <div className="fixed bottom-36 left-1/2 -translate-x-1/2 z-[75] px-4 w-full max-w-sm pointer-events-none">
             <div className="rounded-2xl bg-slate-950/90 border border-amber-400/35 px-4 py-2.5 text-center shadow-2xl backdrop-blur-xl">
               <p className="text-xs font-black uppercase tracking-wider text-amber-200">
                 {t("Wachten op")} {pendingMatches.matches.map(m => m.player.name).join(', ')}...
               </p>
             </div>
-          </div>
-        )}
-        {isMultiplayer && !isBusCrashing && !mpFilteredPendingMatches && (
-          <div className="fixed bottom-3 left-0 right-0 z-[55] px-3 pointer-events-auto">
-            <OwnHandDock
-              player={mpLocalPlayer}
-              cardStyle={settings.cardStyle}
-              highlightRank={pendingMatches?.card.rank ?? lastRevealedPyramidRankRef.current}
-              t={t}
-              theme={settings.theme}
-            />
           </div>
         )}
         {/* Early Bus Header Fade-In as Bus Starts Driving Away */}
@@ -6994,6 +7642,7 @@ const initializeAdMob = useCallback(async () => {
             {/* Right: Counter */}
             <div className="flex items-center gap-2 sm:gap-3 flex-nowrap justify-end shrink-0 min-w-0">
               {renderDevMenu()}
+              {renderMultiplayerHeaderIcon()}
               <div className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full border text-[10px] uppercase font-black tracking-widest border-white/10 bg-white/5 text-slate-200 shrink-0">
                 <PlayingCardIcon size={14} className="text-red-500 shrink-0" />
                 <span className="whitespace-nowrap tabular-nums">{remainingBusCards} {t("kaarten")}</span>
@@ -7137,6 +7786,7 @@ const initializeAdMob = useCallback(async () => {
           </div>
           <div className="shrink-0 flex items-center gap-1">
             {renderDevMenu()}
+            {renderMultiplayerHeaderIcon()}
             {renderQuitButton()}
           </div>
         </div>
@@ -7383,18 +8033,12 @@ const initializeAdMob = useCallback(async () => {
             </div>
           </div>
         )}
-        {/* Manual Proceed Button */}
-        {isPyramidComplete && !pendingMatches && !isBusCrashing && (
+        {/* Manual Proceed Button (single-player) */}
+        {!isMultiplayer && isPyramidComplete && !pendingMatches && !isBusCrashing && (
           <div className="absolute bottom-10 left-0 right-0 z-[60] flex justify-center animate-in slide-in-from-bottom-10 fade-in duration-500 px-4">
-            {isMultiplayer && !mpCanFlipPyramid ? (
-              <div className="w-full max-w-xs py-3 rounded-2xl bg-slate-950/85 border border-white/15 text-center text-xs font-black uppercase tracking-widest text-slate-200 backdrop-blur-md">
-                {t("Wachten op de host...")}
-              </div>
-            ) : (
-              <div className="w-full max-w-xs sm:max-w-sm animate-bounce-subtle">
-                {renderToTheBusButton(proceedToBus, 'shadow-2xl hover:scale-105')}
-              </div>
-            )}
+            <div className="w-full max-w-xs sm:max-w-sm animate-bounce-subtle">
+              {renderToTheBusButton(proceedToBus, 'shadow-2xl hover:scale-105')}
+            </div>
           </div>
         )}
           {/* Crashing Bus Animation Driving Across Cards, Braking Hard, Reversing & Waiting */}
@@ -7488,7 +8132,7 @@ const initializeAdMob = useCallback(async () => {
                   {/* Candidate profile picture(s) - max 6 per row, 2 rows max, like match modal */}
                   {!mpCanSelectSharedBus ? (
                     <div className="mt-2 px-5 py-2.5 rounded-2xl bg-slate-950/80 border border-white/15 text-xs font-black uppercase tracking-widest text-slate-200 backdrop-blur-md">
-                      {t("Buspassagier kiest een partner...")}
+                      {busPassengers[0]?.name ? `${busPassengers[0].name} ${t("kiest een partner...")}` : t("Buspassagier kiest een partner...")}
                     </div>
                   ) : (
                   <>
@@ -7607,7 +8251,7 @@ const initializeAdMob = useCallback(async () => {
           onPointerUp={handlePyramidPointerEnd}
           onPointerCancel={handlePyramidPointerEnd}
           onPointerLeave={handlePyramidPointerEnd}
-          className="flex-1 flex items-center justify-center p-2 relative touch-none select-none overflow-hidden"
+          className="flex-1 min-h-0 flex items-center justify-center p-2 relative touch-none select-none overflow-hidden"
         >
           <div
             ref={pyramidContentRef}
@@ -7625,10 +8269,14 @@ const initializeAdMob = useCallback(async () => {
                 <div key={rowIndex} className="flex gap-3 justify-center relative">
                   {row.map((card, cardIndex) => {
                     const isRevealed = card && revealedPyramidCards.has(card.id);
+                    const isJustRevealed = Boolean(card && card.id === mpLatestRevealedCardId);
                     let hasMatch = false;
                     if (isRevealed && card && settings.mode === GameMode.DIGITAL) {
-                      hasMatch = players.some(p => p.hand.some(h => h.rank === card.rank));
+                      hasMatch = isMultiplayer
+                        ? isJustRevealed && mpLocalControlledPlayers.some(p => p.hand.some(h => h.rank === card.rank))
+                        : players.some(p => p.hand.some(h => h.rank === card.rank));
                     }
+                    const isDropHovered = isMultiplayer && Boolean(card && mpHoveredPyramidCardId === card.id);
                     const scatterStyle = (() => {
                       if (!pyramidScatterCards) return undefined;
                       const xDir = cardIndex >= rowIndex / 2 ? 1 : -1;
@@ -7647,6 +8295,9 @@ const initializeAdMob = useCallback(async () => {
                         key={card ? card.id : `${rowIndex}-${cardIndex}`}
                         data-pyramid-card="true"
                         data-card-id={card ? card.id : `${rowIndex}-${cardIndex}`}
+                        data-card-rank={card && isRevealed ? card.rank : undefined}
+                        data-card-revealed={isRevealed ? 'true' : 'false'}
+                        data-card-distributable={isMultiplayer ? (isJustRevealed ? 'true' : 'false') : (isRevealed ? 'true' : 'false')}
                         data-row-index={rowIndex}
                         data-card-index={cardIndex}
                         style={scatterStyle}
@@ -7656,14 +8307,14 @@ const initializeAdMob = useCallback(async () => {
                           lastSwipedCardKeyRef.current = null;
                           handlePyramidCardInteraction(rowIndex, cardIndex);
                         }}
-                        className={`relative group ${hasMatch ? 'cursor-pointer' : ''}`}
+                        className={`relative group ${hasMatch ? 'cursor-pointer' : ''} ${isDropHovered ? 'z-30' : ''}`}
                       >
                         <PlayingCard
                           card={isRevealed ? card : null}
                           isFaceDown={!isRevealed}
                           size="md"
                           style={settings.cardStyle}
-                          className={`${doubledPyramidCardIds.has(card?.id || '') ? 'rotate-90' : ''} ${isPyramidDoubleSetup && rowIndex === pyramidDoubleSetupRow ? 'ring-4 ring-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.3)]' : ''} ${pulseValidCards && rowIndex === activeRowIndex && !isRevealed ? (settings.theme === UITheme.STARS ? 'ring-2 ring-slate-200 shadow-[0_0_25px_rgba(226,232,240,0.8),0_0_10px_rgba(255,255,255,0.5)] z-20 animate-pulse' : 'animate-pyramid-ring-pulse z-20') : ''} transition-all duration-300 ${!isRevealed ? 'z-10' : 'z-0'} ${hasMatch ? (settings.theme === UITheme.STARS ? 'ring-2 ring-[#fef08a] shadow-[0_0_35px_rgba(254,240,138,0.85),0_0_15px_rgba(226,232,240,0.6)] scale-[1.04]' : 'ring-[3px] ring-green-500 shadow-[0_0_25px_rgba(34,197,94,0.7)] scale-[1.02]') : ''}`}
+                          className={`${doubledPyramidCardIds.has(card?.id || '') ? 'rotate-90' : ''} ${isPyramidDoubleSetup && rowIndex === pyramidDoubleSetupRow ? 'ring-4 ring-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.3)]' : ''} ${pulseValidCards && rowIndex === activeRowIndex && !isRevealed ? (settings.theme === UITheme.STARS ? 'ring-2 ring-slate-200 shadow-[0_0_25px_rgba(226,232,240,0.8),0_0_10px_rgba(255,255,255,0.5)] z-20 animate-pulse' : 'animate-pyramid-ring-pulse z-20') : ''} transition-all duration-300 ${!isRevealed ? 'z-10' : 'z-0'} ${isDropHovered ? 'ring-4 ring-emerald-300 shadow-[0_0_35px_rgba(52,211,153,0.95)] scale-110 z-30' : hasMatch ? (settings.theme === UITheme.STARS ? 'ring-2 ring-[#fef08a] shadow-[0_0_35px_rgba(254,240,138,0.85),0_0_15px_rgba(226,232,240,0.6)] scale-[1.04]' : 'ring-[3px] ring-green-500 shadow-[0_0_25px_rgba(34,197,94,0.7)] scale-[1.02]') : ''}`}
                         />
                       </div>
                     );
@@ -7689,6 +8340,33 @@ const initializeAdMob = useCallback(async () => {
             })()}
           </div>
         </div>
+        {isMultiplayer && isPyramidComplete && !isBusCrashing && !mpEffectivePendingMatches && (
+          <div className="flex-none shrink-0 px-4 pt-1 pb-1.5 z-[35] flex justify-center animate-in slide-in-from-bottom-6 fade-in duration-300">
+            {!mpCanFlipPyramid ? (
+              <div className="w-full max-w-xs py-2.5 rounded-2xl bg-slate-950/85 border border-white/15 text-center text-xs font-black uppercase tracking-widest text-slate-200 backdrop-blur-md">
+                {t("Wachten op de host...")}
+              </div>
+            ) : (
+              <div className="w-full max-w-xs sm:max-w-sm animate-bounce-subtle">
+                {renderToTheBusButton(proceedToBus, 'shadow-2xl hover:scale-105')}
+              </div>
+            )}
+          </div>
+        )}
+        {isMultiplayer && !isBusCrashing && !mpEffectivePendingMatches && (
+          <div className="flex-none shrink-0 pt-1 pb-2 px-1 z-[30]">
+            <OwnHandDock
+              player={mpLocalPlayer}
+              cardStyle={settings.cardStyle}
+              matchableRanks={mpRevealedPyramidRanks}
+              onCardTap={openMpDistributeForHandCard}
+              onCardDropOnPyramid={(_card, pyramidCardId) => openMpDistributeByCardId(pyramidCardId)}
+              onHoverPyramidCard={setMpHoveredPyramidCardId}
+              t={t}
+              theme={settings.theme}
+            />
+          </div>
+        )}
       </RootContainer>
       </>
     );
@@ -7722,6 +8400,7 @@ const initializeAdMob = useCallback(async () => {
             </div>
             <div className="flex items-center gap-2">
               {renderDevMenu()}
+              {renderMultiplayerHeaderIcon()}
               {renderQuitButton()}
             </div>
           </div>
@@ -7764,7 +8443,7 @@ const initializeAdMob = useCallback(async () => {
             {/* Clean player selection options */}
             {!mpCanSelectSharedBus ? (
               <div className="px-5 py-3 rounded-2xl bg-slate-950/70 border border-white/15 text-xs font-black uppercase tracking-widest text-slate-200 backdrop-blur-md">
-                {t("Buspassagier kiest een partner...")}
+                {busPassengers[0]?.name ? `${busPassengers[0].name} ${t("kiest een partner...")}` : t("Buspassagier kiest een partner...")}
               </div>
             ) : (
             <ScrollIndicatorContainer
@@ -7849,6 +8528,8 @@ const initializeAdMob = useCallback(async () => {
               theme={settings.theme}
               lang={lang}
               t={t}
+              isMultiplayer={isMultiplayer}
+              isLocalInBus={mpIsLocalInBus}
             />
           )}
           <div className="flex-1 w-full h-full overflow-y-auto px-4 sm:px-6 pb-28 pb-safe relative" style={{ paddingTop: 'calc(1rem + var(--safe-top, 0px))' }}>
@@ -7891,6 +8572,7 @@ const initializeAdMob = useCallback(async () => {
                   </div>
                   <div className="flex items-center gap-2 self-start md:self-center">
                     {renderDevMenu()}
+                    {renderMultiplayerHeaderIcon()}
                     <div className="text-right text-slate-200 text-[11px] uppercase font-black tracking-[0.25em] bg-white/5 border border-white/10 px-3 py-2 rounded-2xl">
                       {t("Kaart")} {physicalBusPosition} / {settings.busLength}
                     </div>
@@ -8036,6 +8718,8 @@ const initializeAdMob = useCallback(async () => {
             theme={settings.theme}
             lang={lang}
             t={t}
+            isMultiplayer={isMultiplayer}
+            isLocalInBus={mpIsLocalInBus}
           />
         )}
         {showReshuffleBanner && (
@@ -8091,6 +8775,7 @@ const initializeAdMob = useCallback(async () => {
             {/* Right: Actions / Counter / Quit - Vertically Centered */}
             <div className="flex items-center gap-2 sm:gap-3 flex-nowrap justify-end shrink-0 min-w-0">
               {renderDevMenu()}
+              {renderMultiplayerHeaderIcon()}
               <button 
                 onClick={() => setIsCardOverviewOpen(true)}
                 className={`flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-full border text-[10px] uppercase font-black tracking-widest transition-all active:scale-95 hover:bg-white/5 cursor-pointer border-white/10 bg-white/5 text-slate-200 shrink-0 ${
@@ -8217,27 +8902,31 @@ const initializeAdMob = useCallback(async () => {
                 ) : busWrongCardIndex === null && !isBusWon ? (
                   !mpCanActBus ? (
                     <div className="w-full py-4 rounded-2xl bg-slate-950/75 border border-white/15 text-center text-xs font-black uppercase tracking-widest text-slate-200 backdrop-blur-md">
-                      {busPassengers.map(p => p.name).join(' & ')} — {t("kijkt live mee in de bus")}
+                      {t("Je kijkt mee met")} <span className="text-white">{busPassengers.map(p => p.name).join(' & ')}</span> {t("in de bus")}
                     </div>
                   ) : (
                   <div className="flex flex-col gap-3 w-full">
-                    <div className="flex items-center justify-center gap-4">
-                      <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'BUS_GUESS', guess: 'HIGHER' }) : handleBusGuess('HIGHER')} className={getBusGuessBtnClasses('HIGHER')}>
-                        <ChevronUp size={32} className={`${settings.theme === UITheme.METRO ? 'text-slate-950 mb-1 group-hover:scale-125 transition-transform' : settings.theme === UITheme.BEER ? 'text-slate-950 mb-1 group-hover:scale-125 transition-transform' : settings.theme === UITheme.STARS ? 'text-slate-200 mb-1 group-hover:scale-125 transition-transform drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]' : 'text-green-400 mb-1 group-hover:scale-125 transition-transform'}`} />
-                        <span className="text-sm uppercase tracking-[0.2em]">{t("Hoger")}</span>
-                      </button>
-                      <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'BUS_GUESS', guess: 'LOWER' }) : handleBusGuess('LOWER')} className={getBusGuessBtnClasses('LOWER')}>
-                        <ChevronDown size={32} className={`${settings.theme === UITheme.METRO ? 'text-[var(--theme-accent)] mb-1 group-hover:scale-125 transition-transform' : settings.theme === UITheme.BEER ? 'text-amber-100 mb-1 group-hover:scale-125 transition-transform' : settings.theme === UITheme.STARS ? 'text-slate-200 mb-1 group-hover:scale-125 transition-transform drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]' : 'text-red-400 mb-1 group-hover:scale-125 transition-transform'}`} />
-                        <span className="text-sm uppercase tracking-[0.2em]">{t("Lager")}</span>
-                      </button>
-                    </div>
                     {(() => {
+                      const busGuessKey = `bus:${busAttempts}:${currentBusIndex}`;
+                      const isBusGuessLocked = Boolean(isMultiplayer && mpPendingActionKey === busGuessKey);
                       const prevCard = busCards[currentBusIndex - 1];
                       const cardText = prevCard ? getRankString(prevCard.rank) : '';
                       return (
-                        <button onClick={() => isMultiplayer ? mpSession.sendCommand({ type: 'BUS_GUESS', guess: 'EQUAL' }) : handleBusGuess('EQUAL')} className={getBusGuessBtnClasses('EQUAL')}>
-                          {t("GELIJK")}{cardText ? ` (${cardText})` : ''}
-                        </button>
+                        <>
+                          <div className="flex items-center justify-center gap-4">
+                            <button disabled={isBusGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(busGuessKey, { type: 'BUS_GUESS', guess: 'HIGHER' }) : handleBusGuess('HIGHER')} className={`${getBusGuessBtnClasses('HIGHER')} disabled:opacity-50`}>
+                              <ChevronUp size={32} className={`${settings.theme === UITheme.METRO ? 'text-slate-950 mb-1 group-hover:scale-125 transition-transform' : settings.theme === UITheme.BEER ? 'text-slate-950 mb-1 group-hover:scale-125 transition-transform' : settings.theme === UITheme.STARS ? 'text-slate-200 mb-1 group-hover:scale-125 transition-transform drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]' : 'text-green-400 mb-1 group-hover:scale-125 transition-transform'}`} />
+                              <span className="text-sm uppercase tracking-[0.2em]">{t("Hoger")}</span>
+                            </button>
+                            <button disabled={isBusGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(busGuessKey, { type: 'BUS_GUESS', guess: 'LOWER' }) : handleBusGuess('LOWER')} className={`${getBusGuessBtnClasses('LOWER')} disabled:opacity-50`}>
+                              <ChevronDown size={32} className={`${settings.theme === UITheme.METRO ? 'text-[var(--theme-accent)] mb-1 group-hover:scale-125 transition-transform' : settings.theme === UITheme.BEER ? 'text-amber-100 mb-1 group-hover:scale-125 transition-transform' : settings.theme === UITheme.STARS ? 'text-slate-200 mb-1 group-hover:scale-125 transition-transform drop-shadow-[0_0_12px_rgba(255,255,255,0.5)]' : 'text-red-400 mb-1 group-hover:scale-125 transition-transform'}`} />
+                              <span className="text-sm uppercase tracking-[0.2em]">{t("Lager")}</span>
+                            </button>
+                          </div>
+                          <button disabled={isBusGuessLocked} onClick={() => isMultiplayer ? sendLockedMpCommand(busGuessKey, { type: 'BUS_GUESS', guess: 'EQUAL' }) : handleBusGuess('EQUAL')} className={`${getBusGuessBtnClasses('EQUAL')} disabled:opacity-50`}>
+                            {t("GELIJK")}{cardText ? ` (${cardText})` : ''}
+                          </button>
+                        </>
                       );
                     })()}
                   </div>
@@ -8400,6 +9089,11 @@ const initializeAdMob = useCallback(async () => {
         <BusTransitionOverlay loserReveal={loserReveal} isBusEntrance={isBusEntrance} busPassengers={busPassengers} t={t} theme={settings.theme} />
         <RootContainer className="p-0" theme={settings.theme}>
         <Confetti />
+        {isMultiplayer && (
+          <div className="absolute right-4 z-30" style={{ top: 'calc(var(--safe-top, 0px) + 1rem)' }}>
+            {renderMultiplayerHeaderIcon()}
+          </div>
+        )}
         <div className="flex-1 overflow-y-auto p-6 relative z-10">
           <div className="text-center mb-6 mt-6">
             {settings.theme === UITheme.STARS ? (

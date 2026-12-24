@@ -84,6 +84,7 @@ export class MultiplayerSessionManager {
   private unsubscribers: (() => void)[] = [];
   private peerToClientId = new Map<string, string>();
   private clientIdToPeer = new Map<string, string>();
+  private participantLastSeen = new Map<string, number>();
   private seenSipEventIds = new Set<string>();
   private seenCommandIds = new Set<string>();
 
@@ -96,9 +97,9 @@ export class MultiplayerSessionManager {
   private resumeWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private sipToastTimer: ReturnType<typeof setTimeout> | null = null;
-  private sipAlertTimer: ReturnType<typeof setTimeout> | null = null;
 
   private lastHostHeartbeatAt = 0;
+  private lastHostProbeAt = 0;
   private roomCreatedAt = 0;
   private autoJoinEnabled = false;
   private isMergingRoom = false;
@@ -140,8 +141,23 @@ export class MultiplayerSessionManager {
           if (this.room) {
             void this.room.send('state', state.snapshot);
           }
+        } else if (state.role === 'client' && this.room && state.snapshot) {
+          this.lastHostHeartbeatAt = Date.now();
+          void this.room.send('hb', {
+            senderClientId: this.getClientId(),
+            hostClientId: state.hostClientId || state.snapshot.hostClientId,
+            version: state.snapshot.version,
+            sentAt: Date.now(),
+          } satisfies HeartbeatMessage);
+          void this.room.send('ctrl', {
+            type: 'REQUEST_SNAPSHOT',
+            sentAt: Date.now(),
+          } satisfies ControlMessage);
         }
       } else if (state.role !== 'idle' && state.status === 'connected') {
+        if (state.role === 'client') {
+          this.lastHostHeartbeatAt = Date.now();
+        }
         this.store.getState().setSessionState({ status: 'reconnecting' });
       }
     });
@@ -434,14 +450,47 @@ export class MultiplayerSessionManager {
     }, this.heartbeatIntervalMs);
   }
 
+  private shouldCompetingHostWin(
+    incomingVersion: number,
+    incomingHostId: string,
+    myVersion: number,
+    myClientId: string
+  ): boolean {
+    return (
+      incomingVersion > myVersion ||
+      (incomingVersion === myVersion && incomingHostId.localeCompare(myClientId) < 0)
+    );
+  }
+
   private startClientWatchdog() {
     this.clearTimers();
     this.lastHostHeartbeatAt = Date.now();
+    this.lastHostProbeAt = 0;
     this.watchdogTimer = setInterval(() => {
       const state = this.store.getState();
       if (state.role !== 'client' || !state.snapshot) return;
-      const elapsed = Date.now() - this.lastHostHeartbeatAt;
-      if (elapsed > this.hostTimeoutMs) {
+      if (state.brokerCount <= 0) {
+        this.lastHostHeartbeatAt = Date.now();
+        return;
+      }
+      const now = Date.now();
+      const elapsed = now - this.lastHostHeartbeatAt;
+      const probeIntervalMs = Math.min(4000, Math.max(500, this.hostTimeoutMs * 0.4));
+      if (elapsed > this.hostTimeoutMs * 0.5 && elapsed <= this.hostTimeoutMs) {
+        if (now - this.lastHostProbeAt >= probeIntervalMs && this.room) {
+          this.lastHostProbeAt = now;
+          void this.room.send('ctrl', {
+            type: 'REQUEST_SNAPSHOT',
+            sentAt: now,
+          } satisfies ControlMessage);
+          void this.room.send('hb', {
+            senderClientId: this.getClientId(),
+            hostClientId: state.hostClientId || state.snapshot.hostClientId,
+            version: state.snapshot.version,
+            sentAt: now,
+          } satisfies HeartbeatMessage);
+        }
+      } else if (elapsed > this.hostTimeoutMs) {
         void this.attemptHostMigration('timeout');
       }
     }, Math.min(1000, Math.floor(this.hostTimeoutMs / 3)));
@@ -454,7 +503,7 @@ export class MultiplayerSessionManager {
         version: state.snapshot.version,
         sentAt: Date.now(),
       } satisfies HeartbeatMessage);
-    }, 4000);
+    }, 5000);
   }
 
   private checkStaleParticipants() {
@@ -466,9 +515,10 @@ export class MultiplayerSessionManager {
 
     const updated = state.snapshot.participants.map((p) => {
       if (p.isGuest || p.clientId === myClientId) return p;
-      if (p.connected && now - p.lastSeenAt > this.peerOfflineTimeoutMs) {
+      const lastSeen = Math.max(this.participantLastSeen.get(p.clientId) ?? 0, p.lastSeenAt);
+      if (p.connected && now - lastSeen > this.peerOfflineTimeoutMs) {
         changed = true;
-        return { ...p, connected: false };
+        return { ...p, connected: false, lastSeenAt: lastSeen };
       }
       return p;
     });
@@ -483,51 +533,54 @@ export class MultiplayerSessionManager {
   }
 
   private handleHeartbeat(hb: HeartbeatMessage) {
+    if (this.isLeaving) return;
     const state = this.store.getState();
     const now = Date.now();
 
     if (state.role === 'host' && state.snapshot) {
-      // Update sender's lastSeenAt & connected status
+      const myClientId = this.getClientId();
+      this.participantLastSeen.set(hb.senderClientId, now);
+      // Only mutate Zustand / broadcast when a previously offline player recovers
       const idx = state.snapshot.participants.findIndex((p) => p.clientId === hb.senderClientId);
-      if (idx !== -1) {
-        const current = state.snapshot.participants[idx];
-        const wasOffline = !current.connected;
+      if (idx !== -1 && !state.snapshot.participants[idx].connected) {
         const participants = [...state.snapshot.participants];
-        participants[idx] = { ...current, connected: true, lastSeenAt: now };
-        if (wasOffline) {
-          this.broadcastSnapshot({ ...state.snapshot, participants, updatedAt: now });
-        } else {
-          const nextSnap = { ...state.snapshot, participants };
-          this.store.getState().setSessionState({ snapshot: nextSnap, participants });
-        }
+        participants[idx] = { ...participants[idx], connected: true, lastSeenAt: now };
+        this.broadcastSnapshot({ ...state.snapshot, participants, updatedAt: now });
       }
-      // Check split-brain: if another host claims a higher version, step down cleanly
-      if (hb.hostClientId && hb.hostClientId !== this.getClientId() && hb.version > state.snapshot.version) {
-        this.stepDownToClient(hb.hostClientId);
+      // Split-brain check: only compete against heartbeats sent directly by another host
+      if (hb.hostClientId && hb.hostClientId !== myClientId && hb.senderClientId === hb.hostClientId) {
+        if (this.shouldCompetingHostWin(hb.version, hb.hostClientId, state.snapshot.version, myClientId)) {
+          this.stepDownToClient(hb.hostClientId);
+          if (this.room) {
+            void this.room.send('ctrl', {
+              type: 'REQUEST_SNAPSHOT',
+              sentAt: now,
+            } satisfies ControlMessage);
+          }
+        } else if (hb.version === state.snapshot.version) {
+          this.broadcastSnapshot(state.snapshot);
+        } else if (this.room) {
+          void this.room.send('state', state.snapshot);
+        }
       }
       return;
     }
 
     if (state.role === 'client') {
-      if (!state.hostClientId || hb.hostClientId === state.hostClientId || hb.version >= (state.snapshot?.version ?? 0)) {
+      if (
+        hb.senderClientId === hb.hostClientId &&
+        (!state.hostClientId || hb.hostClientId === state.hostClientId || hb.version >= (state.snapshot?.version ?? 0))
+      ) {
         this.lastHostHeartbeatAt = now;
         if (state.status !== 'connected') {
           this.store.getState().setSessionState({ status: 'connected' });
         }
       }
-      // Send lightweight ping back so host knows this client is alive
-      if (this.room && state.snapshot) {
-        void this.room.send('hb', {
-          senderClientId: this.getClientId(),
-          hostClientId: state.hostClientId || hb.hostClientId,
-          version: state.snapshot.version,
-          sentAt: now,
-        } satisfies HeartbeatMessage);
-      }
     }
   }
 
   private handlePeerDisconnected(leftClientId: string) {
+    if (this.isLeaving) return;
     const state = this.store.getState();
     if (!state.snapshot) return;
 
@@ -577,7 +630,14 @@ export class MultiplayerSessionManager {
     if (candidate.clientId === myClientId) {
       this.migrationInProgress = true;
       try {
-        const migrated = applyHostMigrationToSnapshot(state.snapshot, myClientId, Date.now());
+        const now = Date.now();
+        const migrated = applyHostMigrationToSnapshot(state.snapshot, myClientId, now);
+        // Seed participantLastSeen so nobody gets prematurely marked offline right after migration
+        for (const p of migrated.participants) {
+          if (!p.isGuest && p.connected) {
+            this.participantLastSeen.set(p.clientId, now);
+          }
+        }
         this.store.getState().setSessionState({
           role: 'host',
           status: 'connected',
@@ -629,6 +689,7 @@ export class MultiplayerSessionManager {
   }
 
   private handleMigrationClaim(claim: HostMigrationClaim) {
+    if (this.isLeaving) return;
     const state = this.store.getState();
     if (!state.snapshot) return;
     const myClientId = this.getClientId();
@@ -639,10 +700,25 @@ export class MultiplayerSessionManager {
       }
       return;
     }
-    if (claim.version <= state.snapshot.version && state.role === 'host') return;
+    if (state.role === 'host' && state.snapshot) {
+      if (!this.shouldCompetingHostWin(claim.version, claim.newHostClientId, state.snapshot.version, myClientId)) {
+        if (claim.version === state.snapshot.version) {
+          this.broadcastSnapshot(state.snapshot);
+        } else if (this.room) {
+          void this.room.send('state', state.snapshot);
+        }
+        return;
+      }
+    }
 
     const newHost = state.snapshot.participants.find((p) => p.clientId === claim.newHostClientId);
     this.stepDownToClient(claim.newHostClientId);
+    if (this.room) {
+      void this.room.send('ctrl', {
+        type: 'REQUEST_SNAPSHOT',
+        sentAt: Date.now(),
+      } satisfies ControlMessage);
+    }
     this.lastHostHeartbeatAt = Date.now();
     this.store.getState().setSessionState({ status: 'connected' });
     if (newHost) {
@@ -702,6 +778,8 @@ export class MultiplayerSessionManager {
       const target = state.snapshot.participants[idx];
       const nextName = (command.profile.name || target.name).trim().slice(0, 12);
       const nextImg = sanitizeAvatarImage(command.profile.image);
+      const now = Date.now();
+      this.participantLastSeen.set(senderClientId, now);
       const nextParticipants = [...state.snapshot.participants];
       nextParticipants[idx] = {
         ...target,
@@ -709,7 +787,7 @@ export class MultiplayerSessionManager {
         avatarColor: command.profile.avatarColor ?? target.avatarColor,
         image: nextImg,
         connected: true,
-        lastSeenAt: Date.now(),
+        lastSeenAt: now,
       };
       const nextPlayers = state.snapshot.players.map((pl) =>
         pl.id === target.playerId
@@ -720,7 +798,7 @@ export class MultiplayerSessionManager {
         ...state.snapshot,
         participants: nextParticipants,
         players: nextPlayers,
-        updatedAt: Date.now(),
+        updatedAt: now,
       });
       if (versioned) this.onSnapshotApplied?.(versioned, 'roster');
       return;
@@ -751,22 +829,34 @@ export class MultiplayerSessionManager {
       return;
     }
 
-    // Mark sender alive on any command and broadcast recovery if previously marked offline
-    const pIdx = state.snapshot.participants.findIndex((p) => p.clientId === senderClientId);
-    if (pIdx !== -1) {
-      const current = state.snapshot.participants[pIdx];
-      const wasOffline = !current.connected;
+    if (command.type === 'SET_READY') {
+      const idx = state.snapshot.participants.findIndex((p) => p.clientId === senderClientId);
+      if (idx === -1) return;
       const now = Date.now();
+      this.participantLastSeen.set(senderClientId, now);
       const participants = [...state.snapshot.participants];
-      participants[pIdx] = { ...current, connected: true, lastSeenAt: now };
-      if (wasOffline) {
-        this.broadcastSnapshot({ ...state.snapshot, participants, updatedAt: now });
-      } else {
-        this.store.getState().setSessionState({
-          snapshot: { ...state.snapshot, participants },
-          participants,
-        });
-      }
+      participants[idx] = {
+        ...participants[idx],
+        ready: Boolean(command.ready),
+        connected: true,
+        lastSeenAt: now,
+      };
+      this.broadcastSnapshot({
+        ...state.snapshot,
+        participants,
+        updatedAt: now,
+      });
+      return;
+    }
+
+    // Track lastSeen without thrashing Zustand unless player flipped offline -> online
+    const now = Date.now();
+    this.participantLastSeen.set(senderClientId, now);
+    const pIdx = state.snapshot.participants.findIndex((p) => p.clientId === senderClientId);
+    if (pIdx !== -1 && !state.snapshot.participants[pIdx].connected) {
+      const participants = [...state.snapshot.participants];
+      participants[pIdx] = { ...participants[pIdx], connected: true, lastSeenAt: now };
+      this.broadcastSnapshot({ ...state.snapshot, participants, updatedAt: now });
     }
 
     void this.hostCommandExecutor?.(command, senderClientId);
@@ -793,6 +883,7 @@ export class MultiplayerSessionManager {
 
     if (existingIdx !== -1) {
       // Returning player reconnects seamlessly into their existing slot (even if locked or mid-game!)
+      this.participantLastSeen.set(profile.clientId, now);
       const existing = snapshot.participants[existingIdx];
       const nextParticipants = [...snapshot.participants];
       nextParticipants[existingIdx] = {
@@ -853,6 +944,7 @@ export class MultiplayerSessionManager {
     const avatarColor =
       profile.avatarColor || AVATAR_COLORS[snapshot.players.length % AVATAR_COLORS.length];
 
+    this.participantLastSeen.set(profile.clientId, now);
     const newParticipant: RoomParticipant = {
       clientId: profile.clientId,
       playerId,
@@ -892,6 +984,7 @@ export class MultiplayerSessionManager {
   }
 
   private handleIncomingSnapshot(incoming: SyncedGameSnapshot) {
+    if (this.isLeaving) return;
     const state = this.store.getState();
     const myClientId = this.getClientId();
 
@@ -906,20 +999,35 @@ export class MultiplayerSessionManager {
     const sameRoomSnap =
       state.snapshot && state.snapshot.roomCode === incoming.roomCode ? state.snapshot : null;
     const currentVersion = sameRoomSnap?.version ?? 0;
-    if (incoming.version < currentVersion) return;
+    let effectiveRole = state.role;
+    let steppedDown = false;
 
-    // If old host wakes up later and receives a newer snapshot with a different host, become client
-    if (state.role === 'host' && incoming.hostClientId !== myClientId && incoming.version > currentVersion) {
-      this.stepDownToClient(incoming.hostClientId);
+    if (state.role === 'host' && incoming.hostClientId !== myClientId) {
+      if (this.shouldCompetingHostWin(incoming.version, incoming.hostClientId, currentVersion, myClientId)) {
+        this.stepDownToClient(incoming.hostClientId);
+        effectiveRole = 'client';
+        steppedDown = true;
+      } else {
+        if (sameRoomSnap) {
+          if (incoming.version === currentVersion) {
+            this.broadcastSnapshot(sameRoomSnap);
+          } else if (this.room) {
+            void this.room.send('state', sameRoomSnap);
+          }
+        }
+        return;
+      }
+    } else if (incoming.version < currentVersion) {
+      return;
     }
 
-    const promotedByIncoming = state.role === 'client' && incoming.hostClientId === myClientId;
+    const promotedByIncoming = effectiveRole === 'client' && incoming.hostClientId === myClientId;
     const me = incoming.participants.find((p) => p.clientId === myClientId);
-    const isRegisteredOrHost = Boolean(me) || state.role === 'host' || promotedByIncoming;
+    const isRegisteredOrHost = Boolean(me) || effectiveRole === 'host' || promotedByIncoming;
     this.lastHostHeartbeatAt = Date.now();
     if (isRegisteredOrHost) {
       this.clearJoinTimers();
-    } else if (state.role === 'client' && Date.now() - this.lastPreJoinResendAt >= 400) {
+    } else if (effectiveRole === 'client' && Date.now() - this.lastPreJoinResendAt >= 400) {
       this.lastPreJoinResendAt = Date.now();
       this.sendJoinRequest();
     }
@@ -929,7 +1037,7 @@ export class MultiplayerSessionManager {
         saveSessionTicket({
           roomCode: incoming.roomCode,
           roomSecret: state.roomSecret ?? undefined,
-          role: promotedByIncoming ? 'host' : state.role === 'host' ? 'host' : 'client',
+          role: promotedByIncoming ? 'host' : effectiveRole === 'host' ? 'host' : 'client',
           clientId: myClientId,
           savedAt: Date.now(),
         });
@@ -938,40 +1046,78 @@ export class MultiplayerSessionManager {
       }
     }
 
+    // Rehydrate avatar images from participants (wire snapshots strip duplicates from players)
+    // and enforce strictly one host flag matching hostClientId
+    const normalizedParticipants = incoming.participants.map((p) => ({
+      ...p,
+      isHost: !p.isGuest && p.clientId === incoming.hostClientId,
+    }));
+    const participantImageByPlayerId = new Map<string, string | undefined>();
+    for (const p of normalizedParticipants) {
+      participantImageByPlayerId.set(p.playerId, p.image);
+    }
+    const hydratedPlayers = incoming.players.map((pl) =>
+      pl.image === undefined && participantImageByPlayerId.has(pl.id)
+        ? { ...pl, image: participantImageByPlayerId.get(pl.id) }
+        : pl
+    );
+    const hydratedIncoming: SyncedGameSnapshot = {
+      ...incoming,
+      participants: normalizedParticipants,
+      players: hydratedPlayers,
+    };
+
+    const nextRole = promotedByIncoming ? 'host' : effectiveRole;
     this.store.getState().setSessionState({
-      role: promotedByIncoming ? 'host' : state.role,
+      role: nextRole,
       status: isRegisteredOrHost ? 'connected' : 'connecting',
-      roomCode: incoming.roomCode,
-      hostClientId: incoming.hostClientId,
-      locked: incoming.locked,
-      participants: incoming.participants,
+      roomCode: hydratedIncoming.roomCode,
+      hostClientId: hydratedIncoming.hostClientId,
+      locked: hydratedIncoming.locked,
+      participants: hydratedIncoming.participants,
       localPlayerId: me?.playerId ?? state.localPlayerId,
-      snapshot: incoming,
+      snapshot: hydratedIncoming,
       error: null,
     });
 
     if (promotedByIncoming) {
       this.startHostLoops();
-      if (incoming.phase === GamePhase.SETUP) {
+      if (hydratedIncoming.phase === GamePhase.SETUP) {
         this.startHostMesh();
       }
       this.showSystemNotice(`${me?.name || 'Jij'} bent nu Host`);
-    } else if (state.role === 'client') {
+    } else if (nextRole === 'client') {
       this.nearby.stop().catch(() => undefined);
     }
 
     const isInitialRoomSync = !sameRoomSnap;
-    if (incoming.recentSipEvents.length > 0) {
+    if (nextRole === 'client' && this.room && (steppedDown || (me && !me.connected))) {
+      this.sendJoinRequest();
+      void this.room.send('hb', {
+        senderClientId: myClientId,
+        hostClientId: hydratedIncoming.hostClientId,
+        version: hydratedIncoming.version,
+        sentAt: Date.now(),
+      } satisfies HeartbeatMessage);
+    } else if (isInitialRoomSync && nextRole === 'client' && me && this.room) {
+      void this.room.send('hb', {
+        senderClientId: myClientId,
+        hostClientId: hydratedIncoming.hostClientId,
+        version: hydratedIncoming.version,
+        sentAt: Date.now(),
+      } satisfies HeartbeatMessage);
+    }
+    if (hydratedIncoming.recentSipEvents.length > 0) {
       if (isInitialRoomSync) {
-        for (const ev of incoming.recentSipEvents) {
+        for (const ev of hydratedIncoming.recentSipEvents) {
           this.seenSipEventIds.add(ev.id);
         }
       } else {
-        this.processSipEvents(incoming.recentSipEvents, me?.playerId ?? state.localPlayerId);
+        this.processSipEvents(hydratedIncoming.recentSipEvents, me?.playerId ?? state.localPlayerId);
       }
     }
 
-    this.onSnapshotApplied?.(incoming, promotedByIncoming ? 'migration' : 'remote');
+    this.onSnapshotApplied?.(hydratedIncoming, promotedByIncoming ? 'migration' : 'remote');
   }
 
   public processSipEvents(events: SipAnnouncementEvent[], overrideLocalPlayerId?: string | null) {
@@ -1001,19 +1147,15 @@ export class MultiplayerSessionManager {
       );
 
       if (isDirectTarget || isDiscoTarget) {
-        if (this.sipAlertTimer) clearTimeout(this.sipAlertTimer);
+        // Stay open until the player explicitly taps to dismiss
         this.store.getState().setSessionState({ activeSipAlert: event });
         void triggerSipAlertHaptic(event.sips);
         this.onSipAlertSound?.(event);
-        this.sipAlertTimer = setTimeout(() => {
-          this.store.getState().setSessionState({ activeSipAlert: null });
-        }, 3800);
       }
     }
   }
 
   public dismissSipAlert() {
-    if (this.sipAlertTimer) clearTimeout(this.sipAlertTimer);
     this.store.getState().setSessionState({ activeSipAlert: null });
   }
 
@@ -1087,6 +1229,27 @@ export class MultiplayerSessionManager {
 
     if (profileOverride) {
       this.store.getState().setProfile(profileOverride);
+    }
+
+    const nowBeforeScan = Date.now();
+    this.pruneIgnoredMergeRooms(nowBeforeScan);
+    const cachedOpen = this.store
+      .getState()
+      .nearbyLobbies.find(
+        (b) =>
+          !b.locked &&
+          !b.started &&
+          b.playerCount < b.maxPlayers &&
+          nowBeforeScan - b.updatedAt < 8000 &&
+          (this.ignoredMergeRooms.get(b.roomCode) ?? 0) <= nowBeforeScan
+      );
+    if (cachedOpen) {
+      await this.joinRoom(cachedOpen.roomCode, cachedOpen.roomSecret, undefined, {
+        timeoutMs: 4500,
+        fallbackToHostOnTimeout: true,
+        initialSettings,
+      });
+      return;
     }
 
     const scanWindowMs = options.scanWindowMs ?? 1000;
@@ -1401,8 +1564,15 @@ export class MultiplayerSessionManager {
       ? [...freshExisting, ...options.sipEvents].slice(-12)
       : freshExisting;
 
+    const myClientId = this.getClientId();
+    const normalizedParticipants = nextSnapshot.participants.map((p) => ({
+      ...p,
+      isHost: !p.isGuest && p.clientId === myClientId,
+    }));
     const versioned: SyncedGameSnapshot = {
       ...nextSnapshot,
+      hostClientId: myClientId,
+      participants: normalizedParticipants,
       version: (state.snapshot?.version ?? 0) + 1,
       recentSipEvents: mergedSipEvents,
       updatedAt: Date.now(),
@@ -1420,7 +1590,14 @@ export class MultiplayerSessionManager {
     }
 
     if (this.room) {
-      void this.room.send('state', versioned);
+      // Strip duplicate base64 avatar images from players on the wire (kept once on participants)
+      const wireSnap: SyncedGameSnapshot = {
+        ...versioned,
+        players: versioned.players.map((pl) =>
+          pl.image !== undefined ? { ...pl, image: undefined } : pl
+        ),
+      };
+      void this.room.send('state', wireSnap);
     }
 
     if (!this.disablePersistence) {
@@ -1448,6 +1625,20 @@ export class MultiplayerSessionManager {
     const state = this.store.getState();
     if (state.role !== 'host' || !state.snapshot) return;
     this.broadcastSnapshot(state.snapshot, { sipEvents: [event] });
+  }
+
+  public resetAllReady() {
+    const state = this.store.getState();
+    if (state.role !== 'host' || !state.snapshot) return;
+    if (!state.snapshot.participants.some((p) => p.ready)) return;
+    const participants = state.snapshot.participants.map((p) =>
+      p.ready ? { ...p, ready: false } : p
+    );
+    this.broadcastSnapshot({
+      ...state.snapshot,
+      participants,
+      updatedAt: Date.now(),
+    });
   }
 
   public sendCommand(command: MultiplayerCommand) {
@@ -1628,8 +1819,10 @@ export class MultiplayerSessionManager {
 
   public handleWakeOrOnline() {
     clearNetworkKeyCache();
+    this.transport.reconnectIfNeeded?.();
     const state = this.store.getState();
     if (state.role === 'client' && this.room) {
+      this.lastHostHeartbeatAt = Date.now();
       this.sendJoinRequest();
       void this.room.send('ctrl', { type: 'REQUEST_SNAPSHOT', sentAt: Date.now() } satisfies ControlMessage);
     } else if (state.role === 'host' && this.room && state.snapshot) {
@@ -1663,8 +1856,8 @@ export class MultiplayerSessionManager {
           version: migrated.version,
           claimedAt: now,
         };
-        await this.room.send('migrate', claim);
         await this.room.send('state', migrated);
+        await this.room.send('migrate', claim);
       }
     } else if (this.room && state.role === 'client') {
       const envelope: CommandEnvelope = {
@@ -1685,6 +1878,7 @@ export class MultiplayerSessionManager {
       this.room = null;
     }
 
+    this.participantLastSeen.clear();
     this.seenSipEventIds.clear();
     this.seenCommandIds.clear();
     this.joinAttemptSecret = undefined;

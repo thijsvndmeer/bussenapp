@@ -15,17 +15,17 @@ export interface TransportFactory {
   getProviderName: () => string;
   getConnectedCount?: () => number;
   onConnectionChange?: (listener: (count: number) => void) => () => void;
+  reconnectIfNeeded?: () => void;
 }
 
 const DEFAULT_MQTT_BROKERS = [
-  'wss://broker.emqx.io:8084/mqtt',
-  'wss://broker.hivemq.com:8884/mqtt',
-  'wss://mqtt-dashboard.com:8884/mqtt',
+  'wss://mqtt-dashboard.com:8884/mqtt', // ~18ms RTT primary
+  'wss://broker.emqx.io:8084/mqtt',     // reliable backup
 ];
 
 const TOPIC_PREFIX = 'bussen/v1';
 const PRESENCE_INTERVAL_MS = 8000;
-const PRESENCE_STALE_MS = 22000;
+const PRESENCE_STALE_MS = 45000;
 const DEDUP_RING_SIZE = 600;
 
 interface MqttEnvelope {
@@ -181,6 +181,13 @@ export const createMqttTransport = (brokers: string[] = DEFAULT_MQTT_BROKERS): T
       return () => {
         connectionListeners.delete(listener);
       };
+    },
+    reconnectIfNeeded: () => {
+      for (const client of clients) {
+        if (!client.connected) {
+          client.reconnectNow();
+        }
+      }
     },
     joinRoom: async (roomId: string) => {
       await ensureBrokerPool();

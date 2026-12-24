@@ -122,6 +122,36 @@ export const canLocalPhoneSelectSharedBus = (
   return canClientControlPlayer(participants, hostClientId, localClientId, primaryPassengerId, hostTakeover);
 };
 
+export const TAKEOVER_OFFER_DELAY_MS = 10_000;
+
+/**
+ * Returns true if the Host should automatically take over right now because
+ * every remote (non-host, non-guest) player responsible for the current action
+ * is disconnected. Returns false if the Host or any local guest can already act,
+ * or if any responsible remote player is still connected.
+ */
+export const shouldAutoTakeoverActors = (
+  actorPlayerIds: string[],
+  participants: RoomParticipant[],
+  hostClientId: string,
+  localClientId: string
+): boolean => {
+  if (!hostClientId || localClientId !== hostClientId || actorPlayerIds.length === 0) {
+    return false;
+  }
+
+  const remoteOwners: RoomParticipant[] = [];
+  for (const playerId of actorPlayerIds) {
+    const participant = participants.find((p) => p.playerId === playerId);
+    if (!participant || participant.isGuest || participant.isHost || participant.clientId === hostClientId) {
+      return false;
+    }
+    remoteOwners.push(participant);
+  }
+
+  return remoteOwners.length > 0 && remoteOwners.every((p) => !p.connected);
+};
+
 export const canLocalPhoneActInBus = (
   busPassengerIds: string[],
   participants: RoomParticipant[],

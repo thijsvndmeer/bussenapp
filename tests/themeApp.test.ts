@@ -254,7 +254,8 @@ describe('App Theme Synchronization', () => {
     const animContent = fs.readFileSync(animPath, 'utf-8');
 
     // BusWinOverlay renders exit PlayerAvatar with standard PlayerAvatar border (no glow override)
-    const winOverlay = appContent.match(/const BusWinOverlay[\s\S]*?\n\};/)?.[0] || '';
+    const winOverlayPath = path.resolve(__dirname, '../components/BusWinOverlay.tsx');
+    const winOverlay = fs.readFileSync(winOverlayPath, 'utf-8');
     expect(winOverlay).toContain('glow={false}');
     expect(winOverlay).not.toContain('showBorder={false}');
     expect(winOverlay).not.toContain('glow={true}');

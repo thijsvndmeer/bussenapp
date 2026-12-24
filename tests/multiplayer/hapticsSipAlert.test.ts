@@ -23,26 +23,47 @@ describe('triggerSipAlertHaptic', () => {
     vi.useFakeTimers();
   });
 
-  it('builds scaled vibration patterns capped at 4 pulses plus final buzz', () => {
-    expect(_buildSipAlertPattern(0)).toEqual([220, 100, 380]);
-    expect(_buildSipAlertPattern(1)).toEqual([220, 100, 380]);
-    expect(_buildSipAlertPattern(3)).toEqual([220, 100, 220, 100, 220, 100, 380]);
-    expect(_buildSipAlertPattern(10)).toEqual([220, 100, 220, 100, 220, 100, 220, 100, 380]);
+  it('builds heavy scaled vibration patterns across distinct rhythmic variants', () => {
+    const v0 = _buildSipAlertPattern(1, 0);
+    const v1 = _buildSipAlertPattern(1, 1);
+    const v2 = _buildSipAlertPattern(1, 2);
+    const v3 = _buildSipAlertPattern(1, 3);
+
+    expect(v0).not.toEqual(v1);
+    expect(v1).not.toEqual(v2);
+    expect(v2).not.toEqual(v3);
+
+    // Every finale buzz is heavy and long (>= 600ms)
+    for (const pat of [v0, v1, v2, v3]) {
+      expect(pat[pat.length - 1]).toBeGreaterThanOrEqual(600);
+    }
+
+    // Extra sips add extra heavy pulses, capped at 5 sips
+    const sips1 = _buildSipAlertPattern(1, 0);
+    const sips3 = _buildSipAlertPattern(3, 0);
+    const sips10 = _buildSipAlertPattern(10, 0);
+    expect(sips3.length).toBeGreaterThan(sips1.length);
+    expect(sips10.length).toBeGreaterThan(sips3.length);
+    expect(_buildSipAlertPattern(20, 0)).toEqual(sips10);
   });
 
-  it('fires multiple strong native vibration pulses for received sips', async () => {
-    const p = triggerSipAlertHaptic(3);
+  it('fires multiple heavy native vibration pulses for received sips and varies between calls', async () => {
+    const p1 = triggerSipAlertHaptic(2);
     await vi.runAllTimersAsync();
-    await p;
+    await p1;
+    const firstCallDurations = vibrateMock.mock.calls.map((c) => c[0].duration);
+    expect(firstCallDurations.length).toBeGreaterThanOrEqual(4);
+    expect(firstCallDurations[firstCallDurations.length - 1]).toBeGreaterThanOrEqual(600);
 
-    expect(vibrateMock).toHaveBeenCalledTimes(4);
-    expect(vibrateMock).toHaveBeenNthCalledWith(1, { duration: 240 });
-    expect(vibrateMock).toHaveBeenNthCalledWith(2, { duration: 240 });
-    expect(vibrateMock).toHaveBeenNthCalledWith(3, { duration: 240 });
-    expect(vibrateMock).toHaveBeenNthCalledWith(4, { duration: 380 });
+    vibrateMock.mockClear();
+    const p2 = triggerSipAlertHaptic(2);
+    await vi.runAllTimersAsync();
+    await p2;
+    const secondCallDurations = vibrateMock.mock.calls.map((c) => c[0].duration);
+    expect(secondCallDurations).not.toEqual(firstCallDurations);
   });
 
-  it('falls back to web navigator.vibrate when native haptics reject', async () => {
+  it('falls back to web navigator.vibrate with the same heavy pattern when native haptics reject', async () => {
     vibrateMock.mockRejectedValue(new Error('not native'));
     const navVibrate = vi.fn(() => true);
     Object.defineProperty(navigator, 'vibrate', { value: navVibrate, configurable: true, writable: true });
@@ -51,6 +72,9 @@ describe('triggerSipAlertHaptic', () => {
     await vi.runAllTimersAsync();
     await p;
 
-    expect(navVibrate).toHaveBeenCalledWith([220, 100, 220, 100, 380]);
+    expect(navVibrate).toHaveBeenCalledTimes(1);
+    const pattern = (navVibrate.mock.calls[0] as unknown as [number[]])[0];
+    expect(Array.isArray(pattern)).toBe(true);
+    expect(pattern[pattern.length - 1]).toBeGreaterThanOrEqual(600);
   });
 });

@@ -405,6 +405,24 @@ export class NearbyDiscoveryManager {
   }
 
   public async startScanning(onBeaconsUpdate: (beacons: LobbyBeacon[]) => void) {
+    if (this.mode === 'presence' && this.activeRooms.size > 0) {
+      this.mode = 'scan';
+      this.onBeaconsUpdate = onBeaconsUpdate;
+      this.getPresenceFn = null;
+      this.onPresenceUpdate = null;
+      this.presences.clear();
+      if (this.broadcastTimer) {
+        clearInterval(this.broadcastTimer);
+        this.broadcastTimer = null;
+      }
+      this.emitStatus({ isScanning: true, isAdvertising: false });
+      this.activeRooms.forEach((room) => {
+        void room.send('bping', { t: Date.now() });
+      });
+      this.emitBeacons();
+      return;
+    }
+
     await this.stop();
     const myGen = ++this.generation;
     this.mode = 'scan';

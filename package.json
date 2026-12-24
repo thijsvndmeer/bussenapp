@@ -1,7 +1,7 @@
 {
   "name": "bussen-companion",
   "private": true,
-  "version": "1.8.6",
+  "version": "1.9.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -25,6 +25,7 @@
     "@capacitor/haptics": "^8.0.1",
     "@capacitor/status-bar": "^8.0.1",
     "framer-motion": "^13.1.1",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.554.0",
     "qrcode": "^1.5.4",
     "react": "^19.2.0",

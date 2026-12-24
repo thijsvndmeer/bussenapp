@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
       }
     },
     optimizeDeps: {
-      include: ['qrcode'],
+      include: ['qrcode', 'jsqr'],
     },
     build: {
       target: 'es2020',

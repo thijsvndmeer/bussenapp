@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown, ChevronUp, Settings, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronUp, Crown, Lock, Settings, Sparkles } from 'lucide-react';
 import { triggerHaptic } from '../services/haptics';
 
 export type SliderSettingKey = 'pyramidRows' | 'busLength';
@@ -14,6 +14,7 @@ export interface SliderConfig {
 export interface SettingsPanelProps {
   isOpen: boolean;
   disabled?: boolean;
+  lockedLabel?: string;
   hideHeader?: boolean;
   settings: any;
   playerCount?: number;
@@ -165,6 +166,7 @@ export const isColorBlueish = (hexOrRgb?: string): boolean => {
 const SettingsPanel: React.FC<SettingsPanelProps> = ({
   isOpen,
   disabled = false,
+  lockedLabel,
   hideHeader = false,
   settings,
   playerCount = 2,
@@ -201,6 +203,12 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const isMountedRef = useRef(false);
 
   useEffect(() => {
+    if (settings.busLength > 12) {
+      setIsBusExpanded(true);
+    }
+  }, [settings.busLength]);
+
+  useEffect(() => {
     setDraftValues(prev => {
       const needsUpdate = 
         Math.round(prev.pyramidRows) !== settings.pyramidRows ||
@@ -223,7 +231,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
     const prevCount = prevPlayerCountRef.current;
     prevPlayerCountRef.current = playerCount;
 
-    if (prevCount === playerCount) return;
+    if (disabled || prevCount === playerCount) return;
 
     const oldRec = getSliderRecommendation('pyramidRows', prevCount, t);
     const newRec = getSliderRecommendation('pyramidRows', playerCount, t);
@@ -486,7 +494,10 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
               <Settings className="w-4 h-4 text-slate-400" />
             </div>
             <div className="flex flex-col items-start text-left">
-              <span className="font-bold text-white text-sm sm:text-base leading-tight">{t("Snelle Instellingen")}</span>
+              <span className="font-bold text-white text-sm sm:text-base leading-tight flex items-center gap-1.5">
+                {t("Snelle Instellingen")}
+                {disabled && <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label={t("Host")} />}
+              </span>
               {(() => {
                 const pRec = getSliderRecommendation('pyramidRows', playerCount, t);
                 const isPRec = !!pRec && pRec.values.includes(Math.round(draftValues.pyramidRows));
@@ -549,6 +560,16 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
       >
         <div ref={contentInnerRef} className="overflow-hidden min-h-0">
           <div className={`p-3 sm:p-4 border-t border-slate-700/30 bg-slate-900/60 space-y-4 shadow-inner ${hideHeader ? 'border-t-0 bg-transparent shadow-none' : ''}`}>
+          {disabled && (
+            <div
+              data-settings-locked-banner="true"
+              className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-600/60 text-[11px] font-bold uppercase tracking-wider text-slate-200"
+            >
+              <Crown size={13} className="text-amber-400 shrink-0" aria-label={t("Host")} />
+              <span className="truncate">{lockedLabel || t("Instellingen van de host")}</span>
+            </div>
+          )}
+          <div className={disabled ? 'space-y-4 opacity-65 pointer-events-none select-none' : 'space-y-4'} aria-disabled={disabled || undefined}>
           {sliders.map(s => {
             const rec = getSliderRecommendation(s.key, playerCount, t);
             const isRecommendedSelected = !!rec && rec.values.includes(Math.round(draftValues[s.key]));
@@ -562,7 +583,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <span className="text-xs sm:text-sm font-bold text-slate-300 drop-shadow-md shrink-0">{t(s.label)}</span>
 
                 {/* Absolutely centered prompt slot that never moves when Kans width changes */}
-                {s.key === 'busLength' && (
+                {s.key === 'busLength' && !disabled && (
                   <div className="absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2 pointer-events-none flex items-center justify-center w-[calc(100%-170px)] h-5 overflow-hidden">
                     {/* Max bus cards expansion prompt (disappears downwards into slider) */}
                     <div 
@@ -732,9 +753,10 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   min={s.min} 
                   max={s.max} 
                   step="any"
+                  disabled={disabled}
                   value={draftValues[s.key]}
-                  onMouseDown={() => setIsDragging(prev => ({ ...prev, [s.key]: true }))}
-                  onTouchStart={() => setIsDragging(prev => ({ ...prev, [s.key]: true }))}
+                  onMouseDown={() => { if (!disabled) setIsDragging(prev => ({ ...prev, [s.key]: true })); }}
+                  onTouchStart={() => { if (!disabled) setIsDragging(prev => ({ ...prev, [s.key]: true })); }}
                   onChange={(e) => handleSliderChange(s.key, parseFloat(e.target.value))}
                   onInput={(e) => handleSliderChange(s.key, parseFloat((e.target as HTMLInputElement).value))}
                   onMouseUp={handleSliderCommit}
@@ -742,7 +764,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   onPointerUp={handleSliderCommit}
                   onPointerCancel={handleSliderCommit}
                   onBlur={handleSliderCommit}
-                  className="custom-slider-invisible absolute inset-0 z-40 cursor-grab active:cursor-grabbing"
+                  className="custom-slider-invisible absolute inset-0 z-40 cursor-grab active:cursor-grabbing disabled:cursor-not-allowed"
                 />
               </div>
             </div>
@@ -899,6 +921,8 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 );
               })()}
             </div>
+          </div>
+
           </div>
 
           <button 
