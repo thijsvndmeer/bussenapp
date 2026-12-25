@@ -34,7 +34,8 @@ describe('SettingsPanel host-locked mode for non-host multiplayer clients', () =
 
     const banner = container.querySelector('[data-settings-locked-banner="true"]');
     expect(banner?.textContent).toContain('Instellingen van Thijs');
-    expect(banner?.querySelector('svg.lucide-crown')).not.toBeNull();
+    expect(banner?.querySelector('svg.lucide-key-round')).not.toBeNull();
+    expect(banner?.querySelector('svg.lucide-crown')).toBeNull();
     expect(container.textContent).toContain('6');
     expect(container.textContent).toContain('10');
 

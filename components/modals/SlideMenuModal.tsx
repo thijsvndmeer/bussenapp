@@ -10,6 +10,7 @@ export interface SlideMenuModalProps {
   backdropClassName?: string;
   closeOnBackdropClick?: boolean;
   zIndex?: string;
+  backdropAttributes?: Record<string, string>;
 }
 
 export const SlideMenuModal: React.FC<SlideMenuModalProps> = ({
@@ -21,6 +22,7 @@ export const SlideMenuModal: React.FC<SlideMenuModalProps> = ({
   backdropClassName = 'bg-black/80 backdrop-blur-md',
   closeOnBackdropClick = true,
   zIndex = 'z-[100]',
+  backdropAttributes,
 }) => {
   const [isClosing, setIsClosing] = useState(false);
 
@@ -50,6 +52,7 @@ export const SlideMenuModal: React.FC<SlideMenuModalProps> = ({
 
   return (
     <div
+      {...backdropAttributes}
       className={`fixed inset-0 ${zIndex} flex items-center justify-center ${backdropClassName} ${
         isClosing ? 'animate-backdrop-fade-out pointer-events-none' : 'animate-backdrop-fade-in'
       }`}

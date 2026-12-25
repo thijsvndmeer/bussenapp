@@ -1,13 +1,9 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/react';
-import { MultiplayerHeaderIcon, MultiplayerStatusBar } from '../../components/multiplayer/MultiplayerStatusBar';
+import { act, render, fireEvent, waitFor } from '@testing-library/react';
+import { MultiplayerHeaderIcon, MultiplayerStatusBar, NOTICE_EXIT_MS } from '../../components/multiplayer/MultiplayerStatusBar';
 import { useMultiplayerStore } from '../../src/multiplayer/useMultiplayerStore';
 import { UITheme } from '../../types';
-
-vi.mock('qrcode', () => ({
-  toString: vi.fn(async () => '<svg data-testid="mock-qr"></svg>'),
-}));
 
 vi.mock('../../src/multiplayer/sessionManager', () => ({
   mpSession: {
@@ -130,15 +126,87 @@ describe('MultiplayerHeaderIcon and room QR modal', () => {
 
     expect(container.querySelector('[data-mp-room-code="true"]')?.textContent).toBe('WXYZ');
     await waitFor(() => {
-      expect(container.querySelector('[data-mp-room-qr="true"] svg')).not.toBeNull();
+      expect(container.querySelector('[data-mp-room-qr="true"] [data-bus-qr-code="true"]')).not.toBeNull();
+      expect(container.querySelector('[data-mp-room-qr="true"] [data-bus-qr-emblem="true"]')).not.toBeNull();
     });
 
     const backdrop = container.querySelector('[data-mp-room-info-modal="true"]')!;
+    const panel = backdrop.firstElementChild as HTMLElement;
+    expect(backdrop.className).toContain('animate-backdrop-fade-in');
+    expect(panel.className).toContain('animate-slide-left-enter');
+
     fireEvent.click(backdrop);
-    expect(onCloseRoomInfo).toHaveBeenCalledTimes(1);
+    expect(backdrop.className).toContain('animate-backdrop-fade-out');
+    expect(panel.className).toContain('animate-slide-left-exit');
+    await waitFor(() => expect(onCloseRoomInfo).toHaveBeenCalledTimes(1));
 
     const closeBtn = container.querySelector('button[aria-label="Close"]')!;
     fireEvent.click(closeBtn);
-    expect(onCloseRoomInfo).toHaveBeenCalledTimes(2);
+    expect(backdrop.className).toContain('animate-backdrop-fade-out');
+    expect(panel.className).toContain('animate-slide-left-exit');
+    await waitFor(() => expect(onCloseRoomInfo).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows systemNotice even when idle and hidden (e.g. after being kicked to setup screen)', () => {
+    useMultiplayerStore.setState({
+      role: 'idle',
+      status: 'idle',
+      systemNotice: 'Je bent uit de tafel verwijderd.',
+    });
+
+    const { container, getByRole } = render(
+      <MultiplayerStatusBar
+        isRoomInfoOpen={true}
+        onCloseRoomInfo={vi.fn()}
+        t={(k) => (k === 'Je bent uit de tafel verwijderd.' ? 'You were removed from the table.' : k)}
+        theme={UITheme.CLASSIC}
+        hidden={true}
+      />
+    );
+
+    expect(getByRole('status').textContent).toBe('You were removed from the table.');
+    expect(container.querySelector('[data-mp-room-info-modal="true"]')).toBeNull();
+  });
+
+  it('animates systemNotice in with animate-slide-in-top and out with animate-slide-out-top before unmounting', () => {
+    vi.useFakeTimers();
+    try {
+      useMultiplayerStore.setState({
+        role: 'client',
+        status: 'connected',
+        brokerCount: 1,
+        systemNotice: 'Thijs is nu Host',
+      });
+
+      const { container } = render(
+        <MultiplayerStatusBar
+          isRoomInfoOpen={false}
+          onCloseRoomInfo={vi.fn()}
+          t={(k) => k}
+          theme={UITheme.CLASSIC}
+        />
+      );
+
+      const noticeEl = container.querySelector('[data-mp-system-notice="true"]')!;
+      expect(noticeEl).not.toBeNull();
+      expect(noticeEl.textContent).toBe('Thijs is nu Host');
+      expect(noticeEl.className).toContain('animate-slide-in-top');
+
+      act(() => {
+        useMultiplayerStore.setState({ systemNotice: null });
+      });
+
+      expect(container.querySelector('[data-mp-system-notice="true"]')?.className).toContain(
+        'animate-slide-out-top'
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(NOTICE_EXIT_MS);
+      });
+
+      expect(container.querySelector('[data-mp-system-notice="true"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

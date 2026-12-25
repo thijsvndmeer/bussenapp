@@ -86,13 +86,13 @@ describe('App Theme Synchronization', () => {
     expect(bannerBody).toContain('<Check size={22}');
     expect(bannerBody).toContain('<X size={22}');
 
-    // Both round 1-4 controls and bus controls call the shared helper
+    // Round 1-4 controls and bus controls (won + active) call the shared helper
     const usages = appContent.match(/\{renderFeedbackBanner\(\)\}/g) || [];
-    expect(usages.length).toBe(2);
+    expect(usages.length).toBe(3);
 
     // Bus controls bar keeps fixed height to avoid vertical layout jump and fades out on reset
     const busSection = appContent.substring(appContent.indexOf('{/* Controls */}'));
-    expect(busSection).toContain('min-h-[160px] flex items-center justify-center');
+    expect(busSection).toContain('min-h-[160px] flex flex-col items-center justify-center gap-3');
     expect(busSection).toContain('{renderFeedbackBanner()}');
     expect(busSection).toContain("isBusResetting ? 'opacity-0 translate-y-2 scale-95'");
   });
@@ -260,8 +260,9 @@ describe('App Theme Synchronization', () => {
     expect(winOverlay).not.toContain('showBorder={false}');
     expect(winOverlay).not.toContain('glow={true}');
 
-    // AnimatedPartyBus renders LED destination matrix, aligned duo windows, and keeps standard avatar border
-    expect(busContent).toContain('{displayDest}');
+    // AnimatedPartyBus omits windshield nametag, aligns duo windows, and keeps standard avatar border
+    expect(busContent).not.toContain('{displayDest}');
+    expect(busContent).not.toContain('<text');
     expect(busContent).toContain('w-[67.4%]');
     expect(busContent).not.toContain('showBorder={!isWinExit}');
     expect(busContent).toContain('coachHeadlightGlow');
@@ -269,5 +270,66 @@ describe('App Theme Synchronization', () => {
     // Corrected positive nose-dive tilt on forward braking and per-segment easing
     expect(animContent).toMatch(/@keyframes busWinSuspensionTilt[\s\S]*?rotate\(2\.6deg\)/);
     expect(animContent).toMatch(/@keyframes busCrashAcross[\s\S]*?rotate\(3\.4deg\)/);
+  });
+
+  it('keeps the bus exit button visible when isBusWon is set alongside a feedback banner', () => {
+    const appPath = path.resolve(__dirname, '../App.tsx');
+    const appContent = fs.readFileSync(appPath, 'utf-8');
+
+    const controlsStart = appContent.indexOf('key="bus-controls-bar"');
+    expect(controlsStart).toBeGreaterThan(-1);
+
+    const controlsSnippet = appContent.slice(controlsStart, controlsStart + 2600);
+    const wonIndex = controlsSnippet.indexOf('{isBusWon ? (');
+    const feedbackElseIndex = controlsSnippet.indexOf(') : feedback ? (');
+    const exitButtonIndex = controlsSnippet.indexOf('data-bus-exit-button="true"');
+
+    expect(wonIndex).toBeGreaterThan(-1);
+    expect(feedbackElseIndex).toBeGreaterThan(wonIndex);
+    expect(exitButtonIndex).toBeGreaterThan(wonIndex);
+    expect(exitButtonIndex).toBeLessThan(feedbackElseIndex);
+    expect(controlsSnippet.slice(wonIndex, feedbackElseIndex)).toContain('renderFeedbackBanner()');
+    expect(controlsSnippet.slice(wonIndex, feedbackElseIndex)).toContain('t("Naar het Einde")');
+  });
+
+  it('keeps the x kaarten pill visible and clickable when the bus ends', () => {
+    const appPath = path.resolve(__dirname, '../App.tsx');
+    const appContent = fs.readFileSync(appPath, 'utf-8');
+
+    expect(appContent).toContain('if (isBusWon && busCards.length === 0) return 0;');
+    const pillStart = appContent.indexOf('data-bus-cards-pill="true"');
+    expect(pillStart).toBeGreaterThan(-1);
+    const pillSnippet = appContent.slice(pillStart, pillStart + 500);
+    expect(pillSnippet).toContain('remainingBusCards > 0 || isBusWon');
+    expect(pillSnippet).toContain('setIsCardOverviewOpen(true)');
+    expect(appContent).toContain(
+      'const isRevealed = isBusWon || layoutIdx < currentBusIndex || (busWrongCardIndex !== null && layoutIdx === busWrongCardIndex);'
+    );
+  });
+
+  it('uses consistent emerald/red Classic bus higher/lower buttons with white chevrons', () => {
+    const fnStart = appContent.indexOf('const getBusGuessBtnClasses =');
+    expect(fnStart).toBeGreaterThan(-1);
+    const fnEnd = appContent.indexOf('const getHeaderClasses =', fnStart);
+    expect(fnEnd).toBeGreaterThan(fnStart);
+    const fnSlice = appContent.slice(fnStart, fnEnd);
+    expect(fnSlice).toContain('from-red-600 to-red-800 active:from-red-800 active:to-red-900 text-white py-6 rounded-2xl font-black border border-red-400');
+    expect(fnSlice).not.toContain('from-slate-800 to-slate-900 active:from-slate-900 active:to-black');
+    expect(appContent).toContain("settings.theme === UITheme.CALM ? 'text-green-400 mb-1 group-hover:scale-125 transition-transform' : 'text-white mb-1 group-hover:scale-125 transition-transform'");
+    expect(appContent).toContain("settings.theme === UITheme.CALM ? 'text-red-400 mb-1 group-hover:scale-125 transition-transform' : 'text-white mb-1 group-hover:scale-125 transition-transform'");
+  });
+
+  it('has no stray trailing commas in default success or failure phrases', () => {
+    const names = [
+      'DEFAULT_SUCCESS_PHRASES_NL',
+      'DEFAULT_FAILURE_PHRASES_NL',
+      'DEFAULT_SUCCESS_PHRASES_EN',
+      'DEFAULT_FAILURE_PHRASES_EN',
+    ];
+    for (const name of names) {
+      const match = appContent.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
+      expect(match, name).toBeTruthy();
+      expect(match![1], name).not.toMatch(/,"/);
+    }
   });
 });

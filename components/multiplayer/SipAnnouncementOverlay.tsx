@@ -3,9 +3,11 @@ import { Beer } from 'lucide-react';
 import { useMultiplayerStore } from '../../src/multiplayer/useMultiplayerStore';
 import { mpSession } from '../../src/multiplayer/sessionManager';
 import { triggerHaptic } from '../../services/haptics';
+import { SipAnnouncementEvent } from '../../src/multiplayer/types';
 
 export const HOLD_TO_DISMISS_MS = 1500;
 export const EXIT_ANIMATION_MS = 130;
+export const TOAST_EXIT_ANIMATION_MS = 400;
 
 interface SipAnnouncementOverlayProps {
   t: (key: string) => string;
@@ -20,12 +22,23 @@ export const SipAnnouncementOverlay: React.FC<SipAnnouncementOverlayProps> = ({
   const sipToast = useMultiplayerStore((s) => s.sipToast);
   const activeSipAlert = useMultiplayerStore((s) => s.activeSipAlert);
 
+  const showToast = Boolean(
+    sipToast && sipToast.reason !== 'pyramid' && sipToast.reason !== 'disco' && !activeSipAlert
+  );
+
   const [isHolding, setIsHolding] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [displayedToast, setDisplayedToast] = useState<SipAnnouncementEvent | null>(() =>
+    showToast ? sipToast : null
+  );
+  const [isToastExiting, setIsToastExiting] = useState(false);
 
   const halfwayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const completeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toastExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const displayedToastRef = useRef<SipAnnouncementEvent | null>(displayedToast);
+  displayedToastRef.current = displayedToast;
   const isClosingRef = useRef(false);
   isClosingRef.current = isClosing;
 
@@ -61,6 +74,39 @@ export const SipAnnouncementOverlay: React.FC<SipAnnouncementOverlayProps> = ({
     setIsClosing(false);
     return () => clearAllTimers();
   }, [activeSipAlert?.id, clearAllTimers]);
+
+  useEffect(() => {
+    if (toastExitTimerRef.current !== null) {
+      clearTimeout(toastExitTimerRef.current);
+      toastExitTimerRef.current = null;
+    }
+    if (activeSipAlert) {
+      setDisplayedToast(null);
+      setIsToastExiting(false);
+      return;
+    }
+    if (showToast && sipToast) {
+      setDisplayedToast(sipToast);
+      setIsToastExiting(false);
+      return;
+    }
+    if (displayedToastRef.current) {
+      setIsToastExiting(true);
+      toastExitTimerRef.current = setTimeout(() => {
+        toastExitTimerRef.current = null;
+        setDisplayedToast(null);
+        setIsToastExiting(false);
+      }, TOAST_EXIT_ANIMATION_MS);
+    }
+  }, [showToast, sipToast, activeSipAlert]);
+
+  useEffect(() => {
+    return () => {
+      if (toastExitTimerRef.current !== null) {
+        clearTimeout(toastExitTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleAnimationStart = (e: React.AnimationEvent<HTMLDivElement>) => {
     if (e.animationName === 'slideLeftEnter') {
@@ -102,26 +148,23 @@ export const SipAnnouncementOverlay: React.FC<SipAnnouncementOverlayProps> = ({
 
   if (role === 'idle') return null;
 
-  const formatToastText = () => {
-    if (!sipToast) return '';
-    if (sipToast.reason === 'disco') {
-      return `DISCO! ${sipToast.sourceName} → ${t('iedereen')} ${getSipsText(sipToast.sips)}`;
+  const formatToastText = (toast: SipAnnouncementEvent) => {
+    if (toast.reason === 'disco') {
+      return `${t('REGENBOOG!')} ${toast.sourceName} → ${t('iedereen')} ${getSipsText(toast.sips)}`;
     }
-    if (sipToast.targetName) {
-      if (sipToast.targetPlayerId === sipToast.sourcePlayerId) {
-        return `${sipToast.sourceName} → ${t('jezelf')}: ${getSipsText(sipToast.sips)}`;
+    if (toast.targetName) {
+      if (toast.targetPlayerId === toast.sourcePlayerId) {
+        return `${toast.sourceName} → ${t('jezelf')}: ${getSipsText(toast.sips)}`;
       }
-      return `${sipToast.sourceName} → ${sipToast.targetName}: ${getSipsText(sipToast.sips)}`;
+      return `${toast.sourceName} → ${toast.targetName}: ${getSipsText(toast.sips)}`;
     }
-    return `${sipToast.sourceName}: ${getSipsText(sipToast.sips)}`;
+    return `${toast.sourceName}: ${getSipsText(toast.sips)}`;
   };
-
-  const showToast = Boolean(sipToast && sipToast.reason !== 'pyramid' && !activeSipAlert);
 
   const liveText = activeSipAlert
     ? `${t('DRINKEN!')} ${activeSipAlert.sourceName}: ${getSipsText(activeSipAlert.sips)}`
-    : showToast
-      ? formatToastText()
+    : showToast && sipToast
+      ? formatToastText(sipToast)
       : '';
 
   return (
@@ -132,15 +175,21 @@ export const SipAnnouncementOverlay: React.FC<SipAnnouncementOverlayProps> = ({
       </div>
 
       {/* Global announcement toast visible to everyone (skip pyramid — already shown by distributeBanner) */}
-      {showToast && (
+      {displayedToast && (
         <div
           className="fixed left-1/2 -translate-x-1/2 z-[110] pointer-events-none px-4 w-full max-w-sm"
           style={{ top: 'calc(var(--safe-top, 0px) + 46px)' }}
         >
-          <div className="flex items-center justify-center gap-2 rounded-2xl bg-slate-950/90 border border-amber-400/40 px-4 py-2.5 text-center shadow-[0_12px_35px_rgba(0,0,0,0.65)] backdrop-blur-xl animate-in slide-in-from-top-4 fade-in duration-300">
+          <div
+            key={displayedToast.id}
+            data-sip-toast="true"
+            className={`flex items-center justify-center gap-2 rounded-2xl bg-slate-950/90 border border-amber-400/40 px-4 py-2.5 text-center shadow-[0_12px_35px_rgba(0,0,0,0.65)] backdrop-blur-xl ${
+              isToastExiting ? 'animate-slide-out-top' : 'animate-slide-in-top'
+            }`}
+          >
             <Beer size={16} className="text-amber-400 shrink-0" />
             <span className="text-sm font-black text-white leading-tight">
-              {formatToastText()}
+              {formatToastText(displayedToast)}
             </span>
           </div>
         </div>
@@ -172,7 +221,7 @@ export const SipAnnouncementOverlay: React.FC<SipAnnouncementOverlayProps> = ({
                 <Beer size={36} className="text-amber-200" strokeWidth={2.5} />
               </div>
               <p className="text-xs font-black uppercase tracking-[0.3em] text-amber-200">
-                {activeSipAlert.reason === 'disco' ? 'DISCO!' : t('Jij bent de klos!')}
+                {activeSipAlert.reason === 'disco' ? t('REGENBOOG!') : t('Je moet drinken!!')}
               </p>
               <h2 className="mt-1 text-4xl font-black uppercase tracking-tight text-white drop-shadow-lg">
                 {t('DRINKEN!')}

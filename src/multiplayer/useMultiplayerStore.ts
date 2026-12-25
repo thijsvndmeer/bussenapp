@@ -29,6 +29,9 @@ const loadProfile = (): PlayerProfile => {
             name: parsed.name,
             avatarColor: parsed.avatarColor,
             image: parsed.image,
+            hasPremium: Boolean(parsed.hasPremium),
+            language: parsed.language === 'en' || parsed.language === 'nl' ? parsed.language : undefined,
+            customPhrases: parsed.customPhrases,
           };
         }
       }
@@ -100,6 +103,7 @@ export interface MultiplayerStoreState {
   nearbyLobbies: LobbyBeacon[];
   nearbyDevices: NearbyPresence[];
   nearbyStatus: NearbyStatus;
+  kickedRoomCodes: string[];
   hostTakeoverActive: boolean;
   activeSipAlert: SipAnnouncementEvent | null;
   sipToast: SipAnnouncementEvent | null;
@@ -134,6 +138,7 @@ export const useMultiplayerStore = create<MultiplayerStoreState>((set) => ({
   nearbyLobbies: [],
   nearbyDevices: [],
   nearbyStatus: initialNearbyStatus,
+  kickedRoomCodes: [],
   hostTakeoverActive: false,
   activeSipAlert: null,
   sipToast: null,

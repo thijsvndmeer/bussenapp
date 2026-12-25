@@ -111,7 +111,8 @@ describe('BusWinOverlay device-relevant copy', () => {
     expect(container.textContent).not.toContain('You can leave the bus! 🎉');
     expect(container.textContent).toContain('Alice can leave the bus! 🎉');
     expect(container.textContent).not.toContain('Well done');
-    expect(container.textContent).toContain('Double check if Alice really drank 0 sips');
+    expect(container.textContent).not.toContain('Double check');
+    expect(container.textContent).not.toContain('0 sips');
 
     rerender(
       <BusWinOverlay

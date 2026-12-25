@@ -63,8 +63,11 @@ describe('MultiplayerPlayerList', () => {
     expect(selfRow?.className).not.toContain('bg-emerald-500/15');
     expect(selfRow?.className).not.toContain('border-emerald-400/60');
 
-    // Host has a crown and ready non-host has a checkmark
-    expect(getByLabelText('Host')).toBeTruthy();
+    // Host has a key icon (not Premium crown) and ready non-host has a checkmark
+    const hostIcon = getByLabelText('Host');
+    expect(hostIcon).toBeTruthy();
+    expect(hostIcon.classList.contains('lucide-key-round')).toBe(true);
+    expect(hostIcon.classList.contains('lucide-crown')).toBe(false);
     expect(getByLabelText('Klaar')).toBeTruthy();
 
     // Non-host sees ZERO remove/kick buttons
@@ -84,12 +87,20 @@ describe('MultiplayerPlayerList', () => {
     expect(onRenameSelf).toHaveBeenCalledWith('Bobby');
   });
 
-  it('shows UserX kick buttons on non-self rows for the host only', () => {
+  it('opens player action modal on row or options click for host, supporting make host, kick, guest, and golden Premium names', () => {
     const onRemove = vi.fn();
+    const onTransferHost = vi.fn();
+    const premiumParticipants = participants.map((p) =>
+      p.clientId === 'c_bob'
+        ? { ...p, hasPremium: true }
+        : p.clientId === 'c_eve'
+        ? { ...p, isGuest: true }
+        : p
+    );
 
-    const { queryAllByLabelText, getByLabelText } = render(
+    const { container, queryAllByLabelText, getByLabelText, getByText, queryByText } = render(
       <MultiplayerPlayerList
-        participants={participants}
+        participants={premiumParticipants}
         players={players}
         localClientId="c_host"
         hostClientId="c_host"
@@ -97,15 +108,44 @@ describe('MultiplayerPlayerList', () => {
         renderAvatar={(p) => <span>{p.name[0]}</span>}
         onLeave={vi.fn()}
         onRemove={onRemove}
+        onTransferHost={onTransferHost}
         t={(k) => k}
       />
     );
 
-    expect(queryAllByLabelText(/Verwijder/)).toHaveLength(2);
-    const kickBtn = getByLabelText('Verwijder Bob');
-    expect(kickBtn.querySelector('svg.lucide-user-x')).not.toBeNull();
-    fireEvent.click(kickBtn);
-    expect(onRemove).toHaveBeenCalledWith(client);
+    // No direct UserX button on rows; uses MoreVertical options button
+    expect(queryAllByLabelText(/Verwijder/)).toHaveLength(0);
+    const optionsBtn = getByLabelText('Speler opties Bob');
+    expect(optionsBtn.querySelector('svg.lucide-ellipsis-vertical')).not.toBeNull();
+
+    // Premium player name has subtle animated gold class; non-Premium does not
+    const bobRow = container.querySelectorAll('[data-mp-player-row]')[1];
+    const hostRow = container.querySelectorAll('[data-mp-player-row]')[0];
+    expect(bobRow.querySelector('.premium-gold-name')?.textContent).toBe('Bob');
+    expect(hostRow.querySelector('.premium-gold-name')).toBeNull();
+
+    // Clicking the options icon opens modal with Make host & Kick
+    fireEvent.click(optionsBtn);
+    const modal = container.querySelector('[data-mp-player-action-modal="true"]')!;
+    expect(modal).not.toBeNull();
+    fireEvent.click(container.querySelector('[data-mp-make-host-btn="true"]')!);
+    expect(onTransferHost).toHaveBeenCalledWith('c_bob');
+
+    // Clicking the player box itself also opens the modal
+    fireEvent.click(bobRow);
+    fireEvent.click(container.querySelector('[data-mp-kick-player-btn="true"]')!);
+    expect(onRemove).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'c_bob' }));
+
+    // Guest row shows host-specific status label (not "Gast (op host)") and modal omits Make host
+    const guestRow = container.querySelectorAll('[data-mp-player-row]')[2];
+    expect(guestRow.textContent).toContain('Speelt mee op telefoon van Alice');
+    expect(guestRow.textContent).not.toContain('Gast (op host)');
+    fireEvent.click(getByLabelText('Speler opties Eve'));
+    const guestModal = container.querySelector('[data-mp-player-action-modal="true"]')!;
+    expect(guestModal.textContent).toContain('Speelt mee op telefoon van Alice');
+    expect(guestModal.textContent).not.toContain('Gast (op host)');
+    expect(getByText('Gast verwijderen')).toBeTruthy();
+    expect(queryByText('Maak host')).toBeNull();
   });
 
   it('shows connecting state with cancel action when no participants have loaded yet', () => {
@@ -190,5 +230,50 @@ describe('MultiplayerPlayerList', () => {
 
     expect(onRenameSelf).toHaveBeenCalledWith('Bobby');
     expect(onChangeAvatarSelf).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows drag handles for host only and invokes onDragStart without opening the player modal', () => {
+    const onDragStart = vi.fn();
+    const { container, rerender } = render(
+      <MultiplayerPlayerList
+        participants={participants}
+        players={players}
+        localClientId="c_host"
+        hostClientId="c_host"
+        isHost={true}
+        renderAvatar={(p) => <span>{p.name[0]}</span>}
+        onLeave={vi.fn()}
+        onRemove={vi.fn()}
+        dragPlayerIndex={0}
+        dragOverIndex={2}
+        onDragStart={onDragStart}
+        t={(k) => k}
+      />
+    );
+
+    const handles = container.querySelectorAll('[data-mp-drag-handle="true"]');
+    expect(handles).toHaveLength(3);
+    fireEvent.mouseDown(handles[1]);
+    fireEvent.click(handles[1]);
+    expect(onDragStart).toHaveBeenCalledTimes(1);
+    expect(onDragStart.mock.calls[0][1]).toBe(1);
+    expect(container.querySelector('[data-mp-player-action-modal="true"]')).toBeNull();
+
+    // Non-host sees zero drag handles
+    rerender(
+      <MultiplayerPlayerList
+        participants={participants}
+        players={players}
+        localClientId="c_bob"
+        hostClientId="c_host"
+        isHost={false}
+        renderAvatar={(p) => <span>{p.name[0]}</span>}
+        onLeave={vi.fn()}
+        onRemove={vi.fn()}
+        onDragStart={onDragStart}
+        t={(k) => k}
+      />
+    );
+    expect(container.querySelectorAll('[data-mp-drag-handle="true"]')).toHaveLength(0);
   });
 });

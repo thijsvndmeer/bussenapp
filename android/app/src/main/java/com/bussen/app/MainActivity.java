@@ -1,5 +1,6 @@
 package com.bussen.app;
 
+import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -12,8 +13,17 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(PlayBillingPlugin.class);
+        registerPlugin(DeepLinkPlugin.class);
         super.onCreate(savedInstanceState);
+        DeepLinkPlugin.handleIncomingIntent(getIntent());
         hideSystemUI();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        DeepLinkPlugin.handleIncomingIntent(intent);
     }
 
     @Override

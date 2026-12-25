@@ -50,4 +50,24 @@ describe('Patch Notes & Release Notes Integrity', () => {
     expect(hasPatchNotes('nl')).toBe(true);
     expect(hasPatchNotes('en')).toBe(true);
   });
+
+  it('places the patch notes button in the setup header action cluster instead of fixed over Premium', () => {
+    const appPath = path.resolve(__dirname, '../App.tsx');
+    const appSource = fs.readFileSync(appPath, 'utf8');
+
+    const headerActionsStart = appSource.indexOf('data-setup-header-actions="true"');
+    expect(headerActionsStart).toBeGreaterThan(-1);
+
+    const headerSnippet = appSource.slice(headerActionsStart, headerActionsStart + 2600);
+    expect(headerSnippet).toContain('flex-wrap');
+    expect(headerSnippet).toContain('gap-2');
+    expect(headerSnippet).toContain('data-premium-button="true"');
+    expect(headerSnippet).toContain('data-patch-notes-button="true"');
+
+    const patchButtonStart = headerSnippet.indexOf('data-patch-notes-button="true"');
+    const patchButtonSnippet = headerSnippet.slice(patchButtonStart, patchButtonStart + 500);
+    expect(patchButtonSnippet).not.toContain('fixed ');
+
+    expect(appSource).toContain('<PatchNotesModal');
+  });
 });

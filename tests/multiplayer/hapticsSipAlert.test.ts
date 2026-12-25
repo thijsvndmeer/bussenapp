@@ -14,7 +14,13 @@ vi.mock('@capacitor/haptics', () => ({
   NotificationType: { Success: 'SUCCESS', Warning: 'WARNING', Error: 'ERROR' },
 }));
 
-import { triggerSipAlertHaptic, _buildSipAlertPattern } from '../../services/haptics';
+import {
+  triggerSipAlertHaptic,
+  _buildSipAlertPattern,
+  startDiscoRhythmHaptics,
+  stopDiscoRhythmHaptics,
+  _DISCO_RHYTHM_BARS,
+} from '../../services/haptics';
 
 describe('triggerSipAlertHaptic', () => {
   beforeEach(() => {
@@ -76,5 +82,46 @@ describe('triggerSipAlertHaptic', () => {
     const pattern = (navVibrate.mock.calls[0] as unknown as [number[]])[0];
     expect(Array.isArray(pattern)).toBe(true);
     expect(pattern[pattern.length - 1]).toBeGreaterThanOrEqual(600);
+  });
+
+  it('loops rhythmic disco vibrations continuously across bars and halts cleanly when stopped', async () => {
+    const navVibrate = vi.fn(() => true);
+    Object.defineProperty(navigator, 'vibrate', { value: navVibrate, configurable: true, writable: true });
+
+    try {
+      const stop1 = startDiscoRhythmHaptics();
+      const stop2 = startDiscoRhythmHaptics();
+      expect(stop1).toBe(stop2);
+
+      // Advance past more than two full bars
+      await vi.advanceTimersByTimeAsync(4500);
+      const callsBeforeStop = vibrateMock.mock.calls.length;
+      expect(callsBeforeStop).toBeGreaterThan(_DISCO_RHYTHM_BARS[0].length / 2);
+
+      stopDiscoRhythmHaptics();
+      expect(navVibrate).toHaveBeenCalledWith(0);
+
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(vibrateMock.mock.calls.length).toBe(callsBeforeStop);
+    } finally {
+      stopDiscoRhythmHaptics();
+    }
+  });
+
+  it('falls back to web navigator.vibrate bar patterns during disco loop when native haptics reject', async () => {
+    vibrateMock.mockRejectedValue(new Error('not native'));
+    const navVibrate = vi.fn(() => true);
+    Object.defineProperty(navigator, 'vibrate', { value: navVibrate, configurable: true, writable: true });
+
+    try {
+      startDiscoRhythmHaptics();
+      await vi.advanceTimersByTimeAsync(2500);
+      const barCalls = navVibrate.mock.calls.filter((c) => Array.isArray((c as unknown[])[0]));
+      expect(barCalls.length).toBeGreaterThanOrEqual(2);
+      stopDiscoRhythmHaptics();
+      expect(navVibrate).toHaveBeenLastCalledWith(0);
+    } finally {
+      stopDiscoRhythmHaptics();
+    }
   });
 });

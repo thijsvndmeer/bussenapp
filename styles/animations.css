@@ -1575,10 +1575,43 @@
   }
 }
 
+@keyframes premiumGoldShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.premium-gold-name {
+  background-image: linear-gradient(
+    90deg,
+    #f59e0b 0%,
+    #fde68a 26%,
+    #fffbeb 48%,
+    #fbbf24 72%,
+    #d97706 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.28));
+  animation: premiumGoldShimmer 4.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mp-radar-ping,
   .mp-sip-alert-pulse {
     animation: none;
+  }
+  .premium-gold-name {
+    animation: none;
+    background-position: 50% 50%;
   }
 }
 

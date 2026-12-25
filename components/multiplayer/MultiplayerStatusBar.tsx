@@ -3,6 +3,11 @@ import { Check, Copy, ShieldAlert, Wifi, X } from 'lucide-react';
 import { UITheme } from '../../types';
 import { useMultiplayerStore } from '../../src/multiplayer/useMultiplayerStore';
 import { mpSession } from '../../src/multiplayer/sessionManager';
+import { SlideMenuModal } from '../modals/SlideMenuModal';
+import { triggerHaptic } from '../../services/haptics';
+import { BusQrCode } from './BusQrCode';
+
+export const NOTICE_EXIT_MS = 400;
 
 interface MultiplayerHeaderIconProps {
   onClick: () => void;
@@ -29,7 +34,10 @@ export const MultiplayerHeaderIcon: React.FC<MultiplayerHeaderIconProps> = ({
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => {
+        void triggerHaptic('light');
+        onClick();
+      }}
       data-mp-header-icon="true"
       aria-label={isOnline ? t('Verbonden') : t('Verbinden...')}
       className={`w-7 h-7 sm:w-8 sm:h-8 flex items-center justify-center border border-white/10 bg-white/5 hover:bg-white/10 transition-all active:scale-90 cursor-pointer shrink-0 ${
@@ -76,56 +84,56 @@ export const MultiplayerStatusBar: React.FC<MultiplayerStatusBarProps> = ({
   const hostTakeoverActive = useMultiplayerStore((s) => s.hostTakeoverActive);
   const systemNotice = useMultiplayerStore((s) => s.systemNotice);
 
-  const [qrSvg, setQrSvg] = useState('');
   const [copied, setCopied] = useState(false);
+  const [displayedNotice, setDisplayedNotice] = useState<string | null>(systemNotice);
+  const [isNoticeExiting, setIsNoticeExiting] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noticeExitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const displayedNoticeRef = useRef<string | null>(systemNotice);
+  displayedNoticeRef.current = displayedNotice;
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (noticeExitTimerRef.current) clearTimeout(noticeExitTimerRef.current);
     };
   }, []);
 
   useEffect(() => {
-    if (!isRoomInfoOpen || role === 'idle' || !roomCode) {
-      setQrSvg('');
+    if (noticeExitTimerRef.current) {
+      clearTimeout(noticeExitTimerRef.current);
+      noticeExitTimerRef.current = null;
+    }
+    if (systemNotice) {
+      setDisplayedNotice(systemNotice);
+      setIsNoticeExiting(false);
       return;
     }
-    let cancelled = false;
-    const payload = mpSession.getInviteUrl() || roomCode;
-    import('qrcode')
-      .then((QRCode) =>
-        QRCode.toString(payload, {
-          type: 'svg',
-          margin: 1,
-          width: 184,
-          color: { dark: '#0f172a', light: '#ffffff' },
-        })
-      )
-      .then((svg) => {
-        if (!cancelled) setQrSvg(svg);
-      })
-      .catch(() => {
-        if (!cancelled) setQrSvg('');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isRoomInfoOpen, role, roomCode]);
+    if (displayedNoticeRef.current) {
+      setIsNoticeExiting(true);
+      noticeExitTimerRef.current = setTimeout(() => {
+        noticeExitTimerRef.current = null;
+        setDisplayedNotice(null);
+        setIsNoticeExiting(false);
+      }, NOTICE_EXIT_MS);
+    }
+  }, [systemNotice]);
 
-  if (role === 'idle' || hidden) return null;
+  const showFullControls = role !== 'idle' && !hidden;
+  if (!showFullControls && !displayedNotice) return null;
 
   const onlineCount = participants.filter((p) => p.connected && !p.isGuest).length;
   const totalPhones = participants.filter((p) => !p.isGuest).length;
   const isOnline = status === 'connected' && brokerCount > 0;
   const isMetro = theme === UITheme.METRO;
-  const showAutoTakeover = role === 'host' && Boolean(autoTakeoverActive);
-  const showTakeover = role === 'host' && !showAutoTakeover && (canOfferTakeover || hostTakeoverActive);
-  const showTopBar = showTakeover || showAutoTakeover || Boolean(systemNotice);
+  const showAutoTakeover = showFullControls && role === 'host' && Boolean(autoTakeoverActive);
+  const showTakeover = showFullControls && role === 'host' && !showAutoTakeover && (canOfferTakeover || hostTakeoverActive);
+  const showTopBar = showTakeover || showAutoTakeover || Boolean(displayedNotice);
 
   const handleCopy = async () => {
     const text = mpSession.getInviteUrl() || roomCode || '';
     if (!text) return;
+    void triggerHaptic('light');
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -146,7 +154,7 @@ export const MultiplayerStatusBar: React.FC<MultiplayerStatusBarProps> = ({
           {showAutoTakeover && (
             <div
               data-mp-auto-takeover="true"
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-full border shadow-lg bg-amber-500/90 text-slate-950 border-amber-300"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-black uppercase tracking-wider rounded-full border shadow-lg bg-amber-500/90 text-slate-950 border-amber-300 animate-slide-in-top"
             >
               <ShieldAlert size={11} />
               {t('Automatische overname')}
@@ -154,7 +162,7 @@ export const MultiplayerStatusBar: React.FC<MultiplayerStatusBarProps> = ({
           )}
 
           {showTakeover && (
-            <div className="flex items-center gap-1.5 pointer-events-auto">
+            <div className="flex items-center gap-1.5 pointer-events-auto animate-slide-in-top">
               <button
                 type="button"
                 data-mp-takeover-btn="true"
@@ -171,32 +179,35 @@ export const MultiplayerStatusBar: React.FC<MultiplayerStatusBarProps> = ({
             </div>
           )}
 
-          {systemNotice && (
+          {displayedNotice && (
             <div
+              key={displayedNotice}
+              data-mp-system-notice="true"
               role="status"
-              className="px-3 py-1 rounded-full bg-amber-500/90 text-slate-950 text-[11px] font-black uppercase tracking-wider shadow-xl"
+              className={`px-3.5 py-1.5 rounded-full bg-amber-500/95 text-slate-950 text-[11px] font-black uppercase tracking-wider shadow-xl backdrop-blur-md ${
+                isNoticeExiting ? 'animate-slide-out-top' : 'animate-slide-in-top'
+              }`}
             >
-              {systemNotice}
+              {t(displayedNotice)}
             </div>
           )}
         </div>
       )}
 
-      {isRoomInfoOpen && (
-        <div
-          data-mp-room-info-modal="true"
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onCloseRoomInfo?.();
-          }}
-        >
-          <div
-            className={`w-full max-w-xs p-5 shadow-2xl border relative ${
-              isMetro
-                ? 'bg-black border-2 border-[var(--theme-accent,#fb7185)] rounded-none font-mono text-white'
-                : 'bg-slate-900/95 border-white/15 rounded-3xl text-slate-100'
-            }`}
-          >
+      <SlideMenuModal
+        isOpen={Boolean(showFullControls && isRoomInfoOpen)}
+        onClose={() => onCloseRoomInfo?.()}
+        zIndex="z-[120]"
+        backdropClassName="bg-black/75 backdrop-blur-sm p-4"
+        backdropAttributes={{ 'data-mp-room-info-modal': 'true' }}
+        className={`w-full max-w-xs p-5 shadow-2xl border relative ${
+          isMetro
+            ? '!bg-black border-2 border-[var(--theme-accent,#fb7185)] !rounded-none font-mono text-white'
+            : '!bg-slate-900/95 border-white/15 rounded-3xl text-slate-100'
+        }`}
+      >
+        {({ close }) => (
+          <>
             <div className="flex items-center justify-between gap-2 mb-4">
               <div className="flex items-center gap-2 min-w-0">
                 {isOnline ? (
@@ -216,7 +227,7 @@ export const MultiplayerStatusBar: React.FC<MultiplayerStatusBarProps> = ({
               </div>
               <button
                 type="button"
-                onClick={onCloseRoomInfo}
+                onClick={close}
                 aria-label="Close"
                 className="w-7 h-7 rounded-full flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
               >
@@ -240,7 +251,9 @@ export const MultiplayerStatusBar: React.FC<MultiplayerStatusBarProps> = ({
                     type="button"
                     onClick={handleCopy}
                     aria-label={copied ? t('Gekopieerd') : t('Kopieer')}
-                    className="w-8 h-8 rounded-lg flex items-center justify-center border border-white/15 bg-white/5 hover:bg-white/10 text-slate-200 transition-colors cursor-pointer shrink-0"
+                    className={`w-8 h-8 flex items-center justify-center border border-white/15 bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer shrink-0 ${
+                      isMetro ? 'rounded-none' : 'rounded-xl'
+                    }`}
                   >
                     {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
                   </button>
@@ -251,24 +264,19 @@ export const MultiplayerStatusBar: React.FC<MultiplayerStatusBarProps> = ({
             <div className="flex flex-col items-center gap-2.5">
               <div
                 data-mp-room-qr="true"
-                className="w-[200px] h-[200px] bg-white rounded-2xl p-2 flex items-center justify-center shadow-inner overflow-hidden"
+                className={`w-[200px] h-[200px] bg-white p-2 border-2 border-amber-400/50 flex items-center justify-center shadow-[0_0_20px_rgba(239,68,68,0.2)] overflow-hidden ${
+                  isMetro ? 'rounded-none' : 'rounded-2xl'
+                }`}
               >
-                {qrSvg ? (
-                  <div
-                    className="w-full h-full flex items-center justify-center [&>svg]:w-full [&>svg]:h-full"
-                    dangerouslySetInnerHTML={{ __html: qrSvg }}
-                  />
-                ) : (
-                  <span className="text-xs font-bold text-slate-500 animate-pulse">QR...</span>
-                )}
+                <BusQrCode value={mpSession.getInviteUrl() || roomCode || ''} theme={theme} />
               </div>
-              <p className="text-[11px] font-bold text-slate-300 text-center">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-slate-300 text-center">
                 {t('Scan QR om mee te doen')}
               </p>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </SlideMenuModal>
     </>
   );
 };

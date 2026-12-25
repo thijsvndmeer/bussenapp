@@ -187,7 +187,7 @@ export const dictionaries: Record<Language, Record<string, string>> = {
         "EROP": "ON IT",
         "ZELFDE": "SAME",
         "ANDERS": "DIFFERENT",
-        "DISCO!": "DISCO!",
+        "REGENBOOG!": "RAINBOW!",
         "de bus in jij": "get in the bus",
         "Wie heeft nu de meeste kaarten?": "Who has the most cards now?",
         "To the Bus!": "To the Bus!",
@@ -405,7 +405,7 @@ export const dictionaries: Record<Language, Record<string, string>> = {
         "Stoppen": "Quit",
         "Herstel standaardberichten": "Reset default messages",
         "Aangepast": "Customized",
-        "DISCO! Iedereen behalve": "DISCO! Everyone except",
+        "REGENBOOG! Iedereen behalve": "RAINBOW! Everyone except",
         "drinkt 1 slok.": "drinks 1 sip.",
         "Deze kaart is": "This card is worth",
         "waard.": "sips.",
@@ -538,6 +538,8 @@ export const dictionaries: Record<Language, Record<string, string>> = {
         "Vergrendeld (auto-join uit)": "Locked (auto-join off)",
         "Open (auto-join aan)": "Open (auto-join on)",
         "Gast (op host)": "Guest (on host)",
+        "Speelt mee op telefoon van {host}": "Playing on {host}'s phone",
+        "Open in Bussen app": "Open in Bussen app",
         "Online": "Online",
         "Offline": "Offline",
         "Verwijder": "Remove",
@@ -554,7 +556,7 @@ export const dictionaries: Record<Language, Record<string, string>> = {
         "Geen kaarten meer!": "No cards left!",
         "iedereen": "everyone",
         "DRINKEN!": "DRINK!",
-        "Jij bent de klos!": "It's your turn to drink!",
+        "Je moet drinken!!": "You have to drink!!",
         "geeft jou": "gives you",
         "Tik om te sluiten": "Tap to dismiss",
         "Houd ingedrukt om te sluiten": "Hold to dismiss",
@@ -628,7 +630,25 @@ export const dictionaries: Record<Language, Record<string, string>> = {
         "Geen QR-code gevonden": "No QR code found",
         "Camera wordt gestart...": "Starting camera...",
         "Camera toestaan": "Allow camera",
-        "Geen cameratoegang": "Camera access denied"
+        "Geen cameratoegang": "Camera access denied",
+        "Stel je profiel in": "Set up your profile",
+        "Kies je naam en profielfoto voordat je deelneemt aan de tafel.": "Choose your name and profile picture before joining the table.",
+        "Foto kiezen (optioneel)": "Choose photo (optional)",
+        "Foto wijzigen": "Change photo",
+        "Foto verwijderen": "Remove photo",
+        "Vul je naam in...": "Enter your name...",
+        "Je bent uit de tafel verwijderd.": "You were removed from the table.",
+        "Jij bent nu Host": "You are now Host",
+        "Speler opties": "Player options",
+        "Maak host": "Make host",
+        "Uit tafel verwijderen": "Kick from table",
+        "Gast verwijderen": "Remove guest",
+        "Volgorde wijzigen": "Reorder player",
+        "Je gaat mee de bus in!": "You're going into the bus too!",
+        "{chooser} neemt jou mee de bus in!": "{chooser} is bringing you into the bus!",
+        "{chooser} neemt {partner} mee de bus in!": "{chooser} is bringing {partner} into the bus!",
+        "Ga de bus in": "Get in the bus",
+        "Camera niet beschikbaar. Kies een foto van de QR-code.": "Camera unavailable. Choose a photo of the QR code."
     }
 };
 
@@ -660,6 +680,13 @@ export const setLanguage = (lang: Language) => {
         localStorage.setItem(LANG_STORAGE_KEY, lang);
     } catch (e) { }
     listeners.forEach(l => l());
+};
+
+export const translateForLang = (text: string, targetLang: Language): string => {
+    if (!text || typeof text !== 'string') return text;
+    const trimmed = text.trim();
+    const dict = dictionaries[targetLang] || dictionaries.nl;
+    return dict[text] || dict[trimmed] || text;
 };
 
 export const useTranslation = () => {

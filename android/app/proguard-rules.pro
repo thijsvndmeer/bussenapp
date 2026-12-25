@@ -16,3 +16,4 @@
 -keep class com.capacitor.camera.** { *; }
 -keep class com.android.billingclient.** { *; }
 -keep class com.bussen.app.PlayBillingPlugin { *; }
+-keep class com.bussen.app.DeepLinkPlugin { *; }

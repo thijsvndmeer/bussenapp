@@ -21,6 +21,7 @@ export const PhotoOptionsModal: React.FC<PhotoOptionsModalProps> = React.memo(({
     <SlideMenuModal
       isOpen={isOpen}
       onClose={onClose}
+      zIndex="z-[115]"
       className="bg-slate-900/90 rounded-3xl p-6 shadow-2xl border border-white/10 w-full max-w-sm m-4 space-y-4"
       backdropClassName="bg-black/70 backdrop-blur-sm"
     >

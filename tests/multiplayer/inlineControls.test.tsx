@@ -164,11 +164,56 @@ describe('MultiplayerInlineControls', () => {
 describe('App.tsx modal-free multiplayer integration', () => {
   const appSource = fs.readFileSync(path.resolve(__dirname, '../../App.tsx'), 'utf-8');
 
-  it('does not render MultiplayerModal, shows room code top-right, and uses icon-only status indicator', () => {
+  it('does not render MultiplayerModal, merges room code into the wifi status pill, and removes it from setup header actions', () => {
     expect(appSource).not.toContain('<MultiplayerModal');
     expect(appSource).toContain('<MultiplayerInlineControls');
-    expect(appSource).toContain('{mpRoomCode}');
     expect(appSource).not.toContain("t('Live')");
-    expect(appSource).toContain('animate-ping');
+
+    const headerActionsStart = appSource.indexOf('data-setup-header-actions="true"');
+    const headerActionsEnd = appSource.indexOf('data-patch-notes-button="true"', headerActionsStart);
+    expect(headerActionsStart).toBeGreaterThan(-1);
+    expect(headerActionsEnd).toBeGreaterThan(headerActionsStart);
+    expect(appSource.slice(headerActionsStart, headerActionsEnd)).not.toContain('{mpRoomCode}');
+
+    const pillStart = appSource.indexOf('data-mp-status-pill="true"');
+    expect(pillStart).toBeGreaterThan(-1);
+    const pillBlock = appSource.slice(Math.max(0, pillStart - 600), pillStart + 1200);
+    expect(pillBlock).toContain('<Wifi');
+    expect(pillBlock).toContain('animate-ping');
+    expect(pillBlock).toContain('{mpRoomCode}');
+    expect(pillBlock).toContain('setMpInlinePanel');
+    expect(pillBlock).not.toContain('setIsMpRoomInfoOpen');
+    expect(pillBlock).not.toContain('<QrCode');
+  });
+
+  it('supports controlled activePanel and animates the inline QR expansion smoothly', () => {
+    const onActivePanelChange = vi.fn();
+    const { container, rerender } = render(
+      <MultiplayerInlineControls
+        roomCode="K7MP"
+        onJoinRoom={vi.fn()}
+        activePanel="none"
+        onActivePanelChange={onActivePanelChange}
+        t={(k) => k}
+      />
+    );
+
+    const expansion = container.querySelector('[data-mp-inline-expansion="true"]')!;
+    expect(expansion.className).toContain('grid-rows-[0fr]');
+    expect(expansion.className).toContain('opacity-0');
+    expect(expansion.className).toContain('transition-[grid-template-rows,opacity,margin]');
+
+    rerender(
+      <MultiplayerInlineControls
+        roomCode="K7MP"
+        onJoinRoom={vi.fn()}
+        activePanel="show"
+        onActivePanelChange={onActivePanelChange}
+        t={(k) => k}
+      />
+    );
+
+    expect(expansion.className).toContain('grid-rows-[1fr]');
+    expect(expansion.className).toContain('opacity-100');
   });
 });

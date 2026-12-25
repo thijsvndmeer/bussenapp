@@ -4,6 +4,7 @@ import { act, render, fireEvent } from '@testing-library/react';
 import {
   EXIT_ANIMATION_MS,
   HOLD_TO_DISMISS_MS,
+  TOAST_EXIT_ANIMATION_MS,
   SipAnnouncementOverlay,
 } from '../../components/multiplayer/SipAnnouncementOverlay';
 import { useMultiplayerStore } from '../../src/multiplayer/useMultiplayerStore';
@@ -40,7 +41,7 @@ describe('SipAnnouncementOverlay', () => {
     expect(container.textContent?.trim()).toBe('');
   });
 
-  it('still renders disco toast when reason is disco', () => {
+  it('suppresses duplicate disco distribution toast when reason is disco', () => {
     useMultiplayerStore.setState({
       sipToast: {
         id: 'sip_d1',
@@ -56,7 +57,50 @@ describe('SipAnnouncementOverlay', () => {
       <SipAnnouncementOverlay t={(k) => k} getSipsText={(n) => `${n} slokken`} />
     );
 
-    expect(container.textContent).toContain('DISCO! Alice → iedereen 3 slokken');
+    expect(container.querySelector('[data-sip-toast="true"]')).toBeNull();
+    expect(container.textContent?.trim()).toBe('');
+  });
+
+  it('animates non-pyramid, non-disco toasts in and out cleanly', () => {
+    vi.useFakeTimers();
+    try {
+      useMultiplayerStore.setState({
+        sipToast: {
+          id: 'sip_o1',
+          sourcePlayerId: 'p1',
+          sourceName: 'Alice',
+          targetPlayerId: 'p2',
+          targetName: 'Bob',
+          sips: 2,
+          reason: 'manual' as any,
+          createdAt: Date.now(),
+        },
+      });
+
+      const { container } = render(
+        <SipAnnouncementOverlay t={(k) => k} getSipsText={(n) => `${n} slokken`} />
+      );
+
+      const toast = container.querySelector('[data-sip-toast="true"]')!;
+      expect(toast.textContent).toContain('Alice → Bob: 2 slokken');
+      expect(toast.className).toContain('animate-slide-in-top');
+
+      act(() => {
+        useMultiplayerStore.setState({ sipToast: null });
+      });
+
+      expect(container.querySelector('[data-sip-toast="true"]')?.className).toContain(
+        'animate-slide-out-top'
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(TOAST_EXIT_ANIMATION_MS);
+      });
+
+      expect(container.querySelector('[data-sip-toast="true"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('uses SlideMenuModal animations, fills bar via CSS animation while holding, and dismisses after exit', () => {

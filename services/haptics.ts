@@ -177,4 +177,74 @@ export const triggerSipAlertHaptic = async (sips: number) => {
   }
 };
 
+// Three alternating ~125 BPM (480ms beat) funky disco grooves so continuous vibration feels alive
+const DISCO_RHYTHM_BARS: number[][] = [
+  // Classic 4-on-the-floor kick + crisp upbeat hi-hat bounce
+  [110, 130, 55, 185, 110, 130, 55, 185, 130, 110, 55, 185, 110, 130, 65, 175],
+  // Syncopated snare-clap + double offbeat push
+  [120, 120, 55, 100, 65, 100, 140, 100, 60, 100, 115, 125, 65, 115, 75, 115],
+  // Groovy bass build-up with brief finale roll
+  [130, 110, 60, 180, 130, 110, 60, 180, 95, 65, 95, 65, 140, 100, 220, 160],
+];
+
+let discoRhythmActive = false;
+let discoLoopToken = 0;
+
+export const stopDiscoRhythmHaptics = () => {
+  discoRhythmActive = false;
+  discoLoopToken += 1;
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(0);
+    }
+  } catch {
+    // ignore unsupported vibrate cancellation
+  }
+};
+
+/**
+ * Loops funky rhythmic vibrations continuously across native and web while DISCO is active.
+ * Returns a stop function that immediately halts the loop and cancels active vibration.
+ */
+export const startDiscoRhythmHaptics = (): (() => void) => {
+  if (discoRhythmActive) return stopDiscoRhythmHaptics;
+  discoRhythmActive = true;
+  const myToken = ++discoLoopToken;
+
+  const runLoop = async () => {
+    let barIndex = 0;
+    while (discoRhythmActive && discoLoopToken === myToken) {
+      const bar = DISCO_RHYTHM_BARS[barIndex % DISCO_RHYTHM_BARS.length];
+      barIndex += 1;
+
+      try {
+        for (let i = 0; i < bar.length; i++) {
+          if (!discoRhythmActive || discoLoopToken !== myToken) return;
+          const duration = bar[i];
+          if (i % 2 === 0) {
+            await Haptics.vibrate({ duration });
+          } else {
+            await sleepMs(duration);
+          }
+        }
+      } catch {
+        if (!discoRhythmActive || discoLoopToken !== myToken) return;
+        const totalMs = bar.reduce((acc, ms) => acc + ms, 0);
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(bar);
+          }
+        } catch {
+          // ignore web vibration errors
+        }
+        await sleepMs(totalMs);
+      }
+    }
+  };
+
+  void runLoop();
+  return stopDiscoRhythmHaptics;
+};
+
 export const _buildSipAlertPattern = buildSipAlertPattern;
+export const _DISCO_RHYTHM_BARS = DISCO_RHYTHM_BARS;

@@ -38,6 +38,7 @@ const createTestStore = (clientId: string, name: string) =>
       isScanning: false,
       isAdvertising: false,
     },
+    kickedRoomCodes: [],
     hostTakeoverActive: false,
     activeSipAlert: null,
     sipToast: null,
@@ -965,6 +966,218 @@ describe('MultiplayerSessionManager integration', () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(bobStore.getState().role).toBe('client');
     expect(hostStore.getState().role).toBe('host');
+
+    await hostMgr.leaveRoom();
+    await bobMgr.leaveRoom();
+  });
+
+  it('recovers cleanly after being kicked: remembers banned room, skips auto-rejoin/merge, allows hosting or joining another table', async () => {
+    const hub = createInMemoryTransportHub();
+    const sharedKeys = async () => ['198.51.100.77'];
+
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: sharedKeys, broadcastIntervalMs: 60 },
+      disablePersistence: true,
+    });
+
+    const bobStore = createTestStore('c_bob', 'Bob');
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: sharedKeys, broadcastIntervalMs: 60 },
+      disablePersistence: true,
+    });
+
+    const host2Store = createTestStore('c_host2', 'Sam');
+    const host2Mgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host2'),
+      store: host2Store,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const kickedCode = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(kickedCode);
+    await flush();
+    expect(bobStore.getState().role).toBe('client');
+
+    // Host kicks Bob
+    hostMgr.kickParticipant('c_bob');
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(bobStore.getState().role).toBe('idle');
+    expect(bobStore.getState().status).toBe('idle');
+    expect(bobStore.getState().kickedRoomCodes).toContain(kickedCode);
+    expect(bobStore.getState().systemNotice).toBe('Je bent uit de tafel verwijderd.');
+
+    // Even while host's beacon is still active on the same network, Bob must NOT rejoin or merge into kickedCode
+    await bobMgr.enterNearbyMultiplayer(undefined, undefined, { scanWindowMs: 120 });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(bobStore.getState().role).toBe('host');
+    expect(bobStore.getState().roomCode).not.toBe(kickedCode);
+
+    // Bob leaves his own room and joins a DIFFERENT host cleanly
+    await bobMgr.leaveRoom();
+    const otherCode = await host2Mgr.hostRoom();
+    await bobMgr.joinRoom(otherCode);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(bobStore.getState().role).toBe('client');
+    expect(bobStore.getState().roomCode).toBe(otherCode);
+    expect(host2Store.getState().participants.some((p) => p.clientId === 'c_bob')).toBe(true);
+
+    // Attempting to manually rejoin the kicked room exits cleanly to idle (never stuck connecting)
+    await bobMgr.leaveRoom();
+    await bobMgr.joinRoom(kickedCode);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(bobStore.getState().role).toBe('idle');
+    expect(bobStore.getState().status).toBe('idle');
+    expect(bobStore.getState().systemNotice).toBe('Je bent uit de tafel verwijderd.');
+
+    await hostMgr.leaveRoom();
+    await host2Mgr.leaveRoom();
+    await bobMgr.leaveRoom();
+  });
+
+  it('transfers host cleanly via transferHost while keeping old host online, and syncs hasPremium status', async () => {
+    const hub = createInMemoryTransportHub();
+
+    const hostStore = createTestStore('c_host', 'Thijs');
+    hostStore.getState().setProfile({ hasPremium: true });
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const bobStore = createTestStore('c_bob', 'Bob');
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(code);
+    await flush();
+
+    // Premium status synced from host onto both participant and player on Bob's store
+    expect(bobStore.getState().participants.find((p) => p.clientId === 'c_host')?.hasPremium).toBe(true);
+    expect(bobStore.getState().snapshot?.players.find((pl) => pl.ownerClientId === 'c_host')?.hasPremium).toBe(true);
+    expect(bobStore.getState().participants.find((p) => p.clientId === 'c_bob')?.hasPremium).toBe(false);
+
+    // Host transfers host role to Bob manually
+    const transferred = await hostMgr.transferHost('c_bob');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(transferred).toBe(true);
+    expect(bobStore.getState().role).toBe('host');
+    expect(hostStore.getState().role).toBe('client');
+    expect(bobStore.getState().hostClientId).toBe('c_bob');
+    expect(hostStore.getState().hostClientId).toBe('c_bob');
+    expect(bobStore.getState().participants.find((p) => p.clientId === 'c_host')?.connected).toBe(true);
+    expect(bobStore.getState().participants.find((p) => p.clientId === 'c_host')?.isHost).toBe(false);
+    expect(bobStore.getState().participants.find((p) => p.clientId === 'c_bob')?.isHost).toBe(true);
+    expect(bobStore.getState().systemNotice).toBe('Jij bent nu Host');
+    expect(hostStore.getState().systemNotice).toBe('Bob is nu Host');
+
+    await hostMgr.leaveRoom();
+    await bobMgr.leaveRoom();
+  });
+
+  it('reorders players and participants in sync across host and clients, rejecting non-host calls', async () => {
+    const hub = createInMemoryTransportHub();
+
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+    const bobStore = createTestStore('c_bob', 'Bob');
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(code);
+    await flush();
+    hostMgr.addGuest('Guest');
+    await flush();
+
+    expect(hostStore.getState().snapshot?.players.map((p) => p.name)).toEqual(['Thijs', 'Bob', 'Guest']);
+
+    // Non-host cannot reorder
+    expect(bobMgr.reorderPlayers(0, 2)).toBe(false);
+
+    // Host moves Thijs from index 0 to index 2
+    expect(hostMgr.reorderPlayers(0, 2)).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(hostStore.getState().snapshot?.players.map((p) => p.name)).toEqual(['Bob', 'Guest', 'Thijs']);
+    expect(hostStore.getState().participants.map((p) => p.name)).toEqual(['Bob', 'Guest', 'Thijs']);
+    expect(bobStore.getState().snapshot?.players.map((p) => p.name)).toEqual(['Bob', 'Guest', 'Thijs']);
+    expect(bobStore.getState().participants.map((p) => p.name)).toEqual(['Bob', 'Guest', 'Thijs']);
+
+    await hostMgr.leaveRoom();
+    await bobMgr.leaveRoom();
+  });
+
+  it('syncs client language and customPhrases on join and updateLocalProfile (including reset)', async () => {
+    const hub = createInMemoryTransportHub();
+
+    const hostStore = createTestStore('c_host', 'Thijs');
+    const hostMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_host'),
+      store: hostStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+    const bobStore = createTestStore('c_bob', 'Bob');
+    bobStore.getState().setProfile({
+      language: 'en',
+      customPhrases: { success: ['Bob nailed it!'], failure: ['Bob drinks!'] },
+    });
+    const bobMgr = new MultiplayerSessionManager({
+      transport: hub.createPeerTransport('p_bob'),
+      store: bobStore,
+      nearbyOptions: { discoverKeysFn: async () => [] },
+      disablePersistence: true,
+    });
+
+    const code = await hostMgr.hostRoom();
+    await bobMgr.joinRoom(code);
+    await flush();
+
+    const bobOnHostJoin = hostStore.getState().participants.find((p) => p.clientId === 'c_bob');
+    expect(bobOnHostJoin?.language).toBe('en');
+    expect(bobOnHostJoin?.customPhrases).toEqual({
+      success: ['Bob nailed it!'],
+      failure: ['Bob drinks!'],
+    });
+
+    // Update language & phrases
+    bobMgr.updateLocalProfile({
+      language: 'nl',
+      customPhrases: { success: ['Lekker Bob!'] },
+    });
+    await flush();
+    const bobOnHostUpdated = hostStore.getState().participants.find((p) => p.clientId === 'c_bob');
+    expect(bobOnHostUpdated?.language).toBe('nl');
+    expect(bobOnHostUpdated?.customPhrases).toEqual({ success: ['Lekker Bob!'] });
+
+    // Reset custom phrases back to undefined
+    bobMgr.updateLocalProfile({ customPhrases: undefined });
+    await flush();
+    const bobOnHostReset = hostStore.getState().participants.find((p) => p.clientId === 'c_bob');
+    expect(bobOnHostReset?.customPhrases).toBeUndefined();
 
     await hostMgr.leaveRoom();
     await bobMgr.leaveRoom();

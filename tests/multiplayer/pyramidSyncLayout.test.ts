@@ -99,4 +99,103 @@ describe('Pyramid multiplayer sync and OwnHandDock layout', () => {
     expect(nearbyBlock?.[0]).toContain('leading-snug break-words');
     expect(nearbyBlock?.[0]).not.toContain('text-xs font-black text-white truncate');
   });
+
+  it('clears stale bus crash timers and flags so non-host clients never see the Bus instead of Pyramid', () => {
+    const clearBlock = appSource.match(/const clearBusCrashAnimation = useCallback\(\(\) => \{[\s\S]*?\}, \[\]\);/);
+    expect(clearBlock?.[0]).toContain('cancelAnimationFrame(busCrashRafRef.current)');
+    expect(clearBlock?.[0]).toContain('busCrashTimersRef.current.forEach');
+    expect(clearBlock?.[0]).toContain('setIsBusCrashing(false)');
+    expect(clearBlock?.[0]).toContain('setPyramidScatterCards(false)');
+    expect(clearBlock?.[0]).toContain('setIsBusPassengerBoarded(false)');
+    expect(clearBlock?.[0]).toContain('setIsBusDeparting(false)');
+    expect(clearBlock?.[0]).toContain('setIsBusPaused(false)');
+    expect(clearBlock?.[0]).toContain('setJumpingBusPlayer(null)');
+
+    const resetBlock = appSource.match(/const resetBusState = useCallback\(\(\) => \{[\s\S]*?\}, \[clearBusCrashAnimation\]\);/);
+    expect(resetBlock?.[0]).toContain('clearBusCrashAnimation();');
+
+    const initPyramidBlock = appSource.match(/const initializePyramid = \(\) => \{[\s\S]*?setPhase\(GamePhase\.PYRAMID\);/);
+    expect(initPyramidBlock?.[0]).toContain('busTransitionSyncRef.current = null;');
+    expect(initPyramidBlock?.[0]).toContain('clearBusCrashAnimation();');
+
+    const startDigitalBusBlock = appSource.match(/const startDigitalBus = \([\s\S]{0,200}/);
+    expect(startDigitalBusBlock?.[0]).toContain('busTransitionSyncRef.current = null;');
+
+    expect(appSource).toContain('if (phase !== GamePhase.PYRAMID) {\n      clearBusCrashAnimation();\n    }');
+    expect(appSource).toContain('if (!snap.busTransition) {\n        busTransitionSyncRef.current = null;\n        clearBusCrashAnimation();\n      } else if (snap.phase !== GamePhase.PYRAMID) {\n        clearBusCrashAnimation();');
+  });
+
+  it('unpauses and drives the bus away on non-host devices when a shared-bus partner is selected', () => {
+    expect(appSource).toContain('prevRemote.isSharedBusSelecting &&\n        !snap.isSharedBusSelecting');
+    const branchStart = appSource.indexOf('} else if (sharedBusPartnerChosen) {');
+    expect(branchStart).toBeGreaterThan(-1);
+    const branch = appSource.slice(branchStart, branchStart + 900);
+    expect(branch).toContain('setIsBusPaused(false)');
+    expect(branch).toContain('setIsBusChassisBouncing(true)');
+    expect(branch).toContain('setIsBusDeparting(true)');
+    expect(branch).toContain('setIsBusTransitioning(true)');
+    expect(branch).toContain('clearBusCrashAnimation()');
+    expect(branch).not.toContain('startDigitalBus(');
+  });
+
+  it('removes redundant DISCO! subtitle, renames copy to REGENBOOG!, and syncs continuous rhythmic disco haptics via isDiscoActive', () => {
+    expect(appSource).not.toContain("subtitle: 'DISCO!'");
+    expect(appSource).not.toContain('t("DISCO!")');
+    expect(appSource).not.toContain('t("DISCO! Iedereen behalve")');
+    expect(appSource).toContain('t("REGENBOOG!")');
+    expect(appSource).toContain('t("REGENBOOG! Iedereen behalve")');
+    expect(appSource).toContain('startDiscoRhythmHaptics()');
+    expect(appSource).toContain('stopDiscoRhythmHaptics()');
+  });
+
+  it('keeps shared bus drag-to-bus in multiplayer and announces the selected partner', () => {
+    expect(appSource).toContain('onPointerDown={isImmune ? undefined : (e) => handlePartnerPointerDown(e, candidate.id)}');
+    const pointerBlockStart = appSource.indexOf('const handlePartnerPointerDown =');
+    expect(pointerBlockStart).toBeGreaterThan(-1);
+    const pointerBlockEnd = appSource.indexOf('const startPhysicalBus =', pointerBlockStart);
+    expect(pointerBlockEnd).toBeGreaterThan(pointerBlockStart);
+    const pointerBlock = appSource.slice(pointerBlockStart, pointerBlockEnd);
+    expect(pointerBlock).toContain('handlePartnerPointerCancel');
+    expect(pointerBlock).toContain("mpSession.sendCommand({ type: 'SHARED_BUS_SELECT', partnerId: playerId })");
+
+    const inPlaceStart = appSource.indexOf('const handleInPlaceSharedBusSelection =');
+    expect(inPlaceStart).toBeGreaterThan(-1);
+    expect(appSource.slice(inPlaceStart, inPlaceStart + 700)).toContain('triggerSharedBusAnnouncement(');
+
+    const snapStart = appSource.indexOf('const partnerAddedFromSelection =');
+    expect(snapStart).toBeGreaterThan(-1);
+    expect(appSource.slice(snapStart, snapStart + 600)).toContain('triggerSharedBusAnnouncement(');
+  });
+
+  it('shows client-side turn-handoff screen on Host for guests and keeps multiplayer globals mounted', () => {
+    const confirmStartBlock = appSource.match(/const confirmStart = \(mode: GameMode\) => \{[\s\S]*?\n  \};/);
+    expect(confirmStartBlock?.[0]).toContain('shouldShowTurnHandoffScreen(');
+
+    const nextPlayerBlock = appSource.match(/const nextPlayerTurn = \(\) => \{[\s\S]*?\n  \};/);
+    expect(nextPlayerBlock?.[0]).toContain('shouldShowTurnHandoffScreen(');
+
+    expect(appSource).toContain("source === 'migration' &&\n          snap.phase === GamePhase.ROUNDS_1_4 &&");
+    expect(appSource).toContain('shouldShowTurnHandoffScreen(true, true, nextActivePlayer, snap.participants)');
+
+    const handoffBlock = appSource.match(/if \(isWaitingForNextPlayer\) \{[\s\S]*?return \(/);
+    expect(handoffBlock).toBeTruthy();
+    const handoffStart = appSource.indexOf('if (isWaitingForNextPlayer) {');
+    const handoffEnd = appSource.indexOf('</RootContainer>', handoffStart);
+    expect(handoffEnd).toBeGreaterThan(handoffStart);
+    const handoffSlice = appSource.slice(handoffStart, handoffEnd);
+    expect(handoffSlice).toContain('data-turn-handoff-screen="true"');
+    expect(handoffSlice).toContain('{renderMultiplayerGlobals()}');
+  });
+
+  it('resolves right/wrong feedback using the playing player language and configured phrases for everyone', () => {
+    expect(appSource).toContain('makePhraseFeedback(');
+    expect(appSource).toContain('resolvePlayingPlayerPhrasePool(');
+    expect(appSource).toContain('setFeedback(snap.feedback);');
+  });
+
+  it('automatically opens the inline QR tonen panel when opening a new room as host', () => {
+    expect(appSource).toContain('lastAutoQrRoomCodeRef');
+    expect(appSource).toContain("prevRole === 'idle' &&\n      mpRole === 'host' &&\n      mpRoomCode &&\n      phase === GamePhase.SETUP");
+    expect(appSource).toContain("setMpInlinePanel('show');");
+  });
 });

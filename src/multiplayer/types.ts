@@ -2,6 +2,8 @@ import { Card, CardStyle, GamePhase, Player, RoundStep } from '../../types';
 
 export const MAX_MULTIPLAYER_PLAYERS = 12;
 export const MULTIPLAYER_APP_ID = 'com.bussen.app.mp.v1';
+export const PUBLIC_APP_BASE_URL = 'https://thijsvndmeer.github.io/bussenapp/';
+export const BUSSEN_CUSTOM_SCHEME = 'bussen';
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const HOST_HEARTBEAT_INTERVAL_MS = 3500;
 export const HOST_TIMEOUT_MS = 25000;
@@ -14,11 +16,19 @@ export const MAX_AVATAR_IMAGE_BYTES = 16 * 1024;
 export type MultiplayerRole = 'idle' | 'host' | 'client';
 export type ConnectionStatus = 'idle' | 'scanning' | 'connecting' | 'connected' | 'reconnecting' | 'error';
 
+export interface SyncedPlayerPhrases {
+  success?: string[];
+  failure?: string[];
+}
+
 export interface PlayerProfile {
   clientId: string;
   name: string;
   avatarColor?: string;
   image?: string;
+  hasPremium?: boolean;
+  language?: 'nl' | 'en';
+  customPhrases?: SyncedPlayerPhrases;
 }
 
 export interface RoomParticipant {
@@ -31,6 +41,9 @@ export interface RoomParticipant {
   isGuest: boolean;
   connected: boolean;
   ready?: boolean;
+  hasPremium?: boolean;
+  language?: 'nl' | 'en';
+  customPhrases?: SyncedPlayerPhrases;
   joinedAt: number;
   lastSeenAt: number;
 }
@@ -97,6 +110,7 @@ export interface SyncedFeedback {
   type: 'success' | 'error' | 'neutral' | 'info' | 'warning';
   sips?: number;
   subtitle?: string;
+  feedbackId?: string;
 }
 
 export interface SyncedPendingMatchEntry {
@@ -168,7 +182,12 @@ export interface SyncedGameSnapshot {
 
 export type MultiplayerCommand =
   | { type: 'JOIN_REQUEST'; profile: PlayerProfile; roomSecret?: string }
-  | { type: 'UPDATE_PROFILE'; profile: Pick<PlayerProfile, 'name' | 'avatarColor' | 'image'> }
+  | {
+      type: 'UPDATE_PROFILE';
+      profile: Pick<PlayerProfile, 'name' | 'avatarColor' | 'image' | 'hasPremium' | 'language'> & {
+        customPhrases?: SyncedPlayerPhrases | null;
+      };
+    }
   | { type: 'SET_READY'; ready: boolean }
   | { type: 'LEAVE' }
   | { type: 'START_GAME' }
@@ -247,6 +266,50 @@ export const generateClientId = (): string =>
 export const normalizeRoomCode = (raw: string): string =>
   raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
 
+const isLocalhostHostname = (hostname: string): boolean => {
+  const lower = (hostname || '').toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '::1' || lower === '0.0.0.0';
+};
+
+export const buildInviteUrl = (
+  roomCode: string,
+  roomSecret?: string,
+  options?: { isNative?: boolean; currentHref?: string }
+): string => {
+  const code = normalizeRoomCode(roomCode);
+  if (!code) return '';
+
+  let base = PUBLIC_APP_BASE_URL;
+  if (!options?.isNative && options?.currentHref) {
+    try {
+      const parsed = new URL(options.currentHref);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !isLocalhostHostname(parsed.hostname)
+      ) {
+        base = `${parsed.origin}${parsed.pathname}`;
+      }
+    } catch {
+      base = PUBLIC_APP_BASE_URL;
+    }
+  }
+
+  const url = new URL(base);
+  url.searchParams.set('join', code);
+  if (roomSecret) {
+    url.searchParams.set('s', roomSecret);
+  }
+  return url.toString();
+};
+
+export const buildAndroidAppIntentUrl = (roomCode: string, roomSecret?: string): string => {
+  const code = normalizeRoomCode(roomCode);
+  if (!code) return '';
+  const publicUrl = buildInviteUrl(code, roomSecret, { isNative: true });
+  const secretQuery = roomSecret ? `&s=${encodeURIComponent(roomSecret)}` : '';
+  return `intent://join?join=${code}${secretQuery}#Intent;scheme=${BUSSEN_CUSTOM_SCHEME};package=com.bussen.app;S.browser_fallback_url=${encodeURIComponent(publicUrl)};end`;
+};
+
 export const parseJoinPayload = (raw: string): { code: string; secret?: string } | null => {
   const trimmed = (raw || '').trim();
   if (!trimmed) return null;
@@ -258,6 +321,17 @@ export const parseJoinPayload = (raw: string): { code: string; secret?: string }
       if (code.length >= 4) {
         const secret = url.searchParams.get('s') || undefined;
         return { code, secret };
+      }
+    }
+    if (url.protocol === `${BUSSEN_CUSTOM_SCHEME}:` || url.protocol === 'com.bussen.app:') {
+      const pathSegments = url.pathname.split('/').filter(Boolean);
+      const candidate = pathSegments[pathSegments.length - 1] || url.hostname;
+      if (candidate && candidate.toLowerCase() !== 'join') {
+        const code = normalizeRoomCode(candidate);
+        if (code.length >= 4 && code.length <= 6) {
+          const secret = url.searchParams.get('s') || undefined;
+          return { code, secret };
+        }
       }
     }
   } catch {

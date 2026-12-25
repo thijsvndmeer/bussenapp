@@ -42,6 +42,7 @@ export const BusWinOverlay: React.FC<BusWinOverlayProps> = ({
         : `${passengerNames} ${isDuo ? 'mogen' : 'mag'} uit de bus! 🎉`);
 
   const showWellDone = isFirstTry && showSelfCopy;
+  const showDoubleCheck = !showWellDone && busSipsTaken > 0;
   const showSecondPersonDoubleCheck = isMultiplayer && Boolean(isLocalInBus);
 
   return (
@@ -57,7 +58,6 @@ export const BusWinOverlay: React.FC<BusWinOverlayProps> = ({
       <div className="relative w-full shrink-0 flex items-center justify-center py-1">
         <AnimatedPartyBus
           passengers={busPassengers}
-          destinationText={busPassengers[0]?.name || t("DE BUS")}
           isWinExit={true}
           theme={theme}
         />
@@ -72,7 +72,11 @@ export const BusWinOverlay: React.FC<BusWinOverlayProps> = ({
                   theme={theme}
                   className={isDuo ? 'w-20 h-20 sm:w-24 sm:h-24 text-3xl sm:text-4xl drop-shadow-[0_14px_28px_rgba(0,0,0,0.65)]' : 'w-24 h-24 sm:w-28 sm:h-28 text-4xl sm:text-5xl drop-shadow-[0_14px_28px_rgba(0,0,0,0.65)]'}
                 />
-                <span className="text-sm sm:text-base font-black text-white tracking-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+                <span
+                  className={`text-sm sm:text-base font-black tracking-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)] ${
+                    p.hasPremium ? 'premium-gold-name no-calm-override' : 'text-white'
+                  }`}
+                >
                   {p.name}
                 </span>
               </div>
@@ -82,7 +86,7 @@ export const BusWinOverlay: React.FC<BusWinOverlayProps> = ({
       </div>
 
       {/* Bottom Text - Below Bus */}
-      {busPassengers.length > 0 && (
+      {busPassengers.length > 0 && (showWellDone || showDoubleCheck) && (
         <div className="w-full text-center animate-[fadeInText_1.2s_ease-out_3.15s_forwards] opacity-0 shrink-0 px-2 sm:px-4">
           <p className="text-xl sm:text-2xl md:text-3xl lg:text-4xl text-slate-100 font-bold drop-shadow-xl mx-auto max-w-2xl sm:max-w-3xl leading-snug tracking-tight">
             {showWellDone ? (

@@ -165,3 +165,15 @@ export const canLocalPhoneActInBus = (
     canClientControlPlayer(participants, hostClientId, localClientId, id, hostTakeover)
   );
 };
+
+export const shouldShowTurnHandoffScreen = (
+  isMultiplayer: boolean,
+  isHost: boolean,
+  player: Player | undefined,
+  participants: RoomParticipant[] = []
+): boolean => {
+  if (!isMultiplayer) return true;
+  if (!isHost || !player) return false;
+  if (player.isGuest) return true;
+  return Boolean(participants.find((p) => p.playerId === player.id)?.isGuest);
+};

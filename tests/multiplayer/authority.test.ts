@@ -5,6 +5,7 @@ import {
   canLocalPhoneActInRound,
   canLocalPhoneFlipPyramid,
   filterPendingMatchesForPhone,
+  shouldShowTurnHandoffScreen,
 } from '../../src/multiplayer/authority';
 import { RoomParticipant } from '../../src/multiplayer/types';
 import { Player, Rank, Suit } from '../../types';
@@ -64,5 +65,24 @@ describe('multiplayer authority & private pyramid matches', () => {
     expect(canLocalPhoneActInBus(['p_bob'], participants, 'host', 'bob')).toBe(true);
     expect(canLocalPhoneActInBus(['p_bob'], participants, 'host', 'alice')).toBe(false);
     expect(canLocalPhoneActInBus(['p_bob'], participants, 'host', 'host', true)).toBe(true);
+  });
+
+  it('shows turn-handoff screen in single-player and only on Host for local guests in multiplayer', () => {
+    const participantOnlyGuest: Player = {
+      id: 'p_guest',
+      name: 'Guest',
+      hand: [],
+      drinksTaken: 0,
+      drinksDistributed: 0,
+      adtjes: 0,
+      isDealer: false,
+    };
+
+    expect(shouldShowTurnHandoffScreen(false, false, players[1], participants)).toBe(true);
+    expect(shouldShowTurnHandoffScreen(true, true, players[3], participants)).toBe(true);
+    expect(shouldShowTurnHandoffScreen(true, true, participantOnlyGuest, participants)).toBe(true);
+    expect(shouldShowTurnHandoffScreen(true, true, players[0], participants)).toBe(false);
+    expect(shouldShowTurnHandoffScreen(true, true, players[1], participants)).toBe(false);
+    expect(shouldShowTurnHandoffScreen(true, false, players[3], participants)).toBe(false);
   });
 });

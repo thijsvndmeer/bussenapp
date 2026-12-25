@@ -48,17 +48,20 @@ export const electNextHost = (
 export const applyHostMigrationToSnapshot = (
   snapshot: SyncedGameSnapshot,
   newHostClientId: string,
-  now: number = Date.now()
+  now: number = Date.now(),
+  options?: { keepOldHostConnected?: boolean }
 ): SyncedGameSnapshot => {
   const oldHostClientId = snapshot.hostClientId;
   if (oldHostClientId === newHostClientId) return snapshot;
 
   const updatedParticipants = snapshot.participants.map((p) => {
     if (p.clientId === newHostClientId) {
-      return { ...p, isHost: true, connected: true, lastSeenAt: now };
+      return { ...p, isHost: true, connected: true, ready: false, lastSeenAt: now };
     }
     if (p.clientId === oldHostClientId) {
-      return { ...p, isHost: false, connected: false };
+      return options?.keepOldHostConnected
+        ? { ...p, isHost: false, connected: true, lastSeenAt: now }
+        : { ...p, isHost: false, connected: false };
     }
     return p;
   });

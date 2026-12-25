@@ -4,7 +4,6 @@ import { PlayerAvatar } from '../src/components/ui/PlayerAvatar';
 
 interface AnimatedPartyBusProps {
   passengers: Player[];
-  destinationText?: string;
   isCrash?: boolean;
   isWinExit?: boolean;
   isBraking?: boolean;
@@ -79,7 +78,7 @@ const BusWheel: React.FC<{
 
 /**
  * AnimatedPartyBus - Luxury Dutch Touring Party Coach
- * - Sculpted aerodynamic touring silhouette with curved glass canopy, wing mirror & LED destination matrix
+ * - Sculpted aerodynamic touring silhouette with curved glass canopy & wing mirror
  * - Clearcoat metallic Candy Crimson (or Cosmic Obsidian-Chrome for Stars) with specular paint sheen
  * - Deep panoramic windows with cabin depth, aligned single & duo VIP passenger cutouts
  * - Volumetric headlight beam, LED DRLs, amber clearance markers & bright brake/reverse tail-blade
@@ -87,7 +86,6 @@ const BusWheel: React.FC<{
  */
 export const AnimatedPartyBus: React.FC<AnimatedPartyBusProps> = ({
   passengers,
-  destinationText = 'DE BUS',
   isCrash = false,
   isWinExit = false,
   isBraking = false,
@@ -99,7 +97,6 @@ export const AnimatedPartyBus: React.FC<AnimatedPartyBusProps> = ({
   const isDuo = passengers.length >= 2;
   const isStars = theme === UITheme.STARS;
   const showPassenger = !isCrash || passengerBoarded;
-  const displayDest = (destinationText || 'DE BUS').trim().slice(0, 12).toUpperCase();
 
   const driveAnimClass = isWinExit
     ? 'animate-bus-win-drive'
@@ -328,25 +325,11 @@ export const AnimatedPartyBus: React.FC<AnimatedPartyBusProps> = ({
               stroke="#334155"
               strokeWidth="1.4"
             />
-            {/* LED Destination Matrix Strip inside top of windshield */}
-            <rect x="424" y="36" width="60" height="12" rx="3" fill="#050811" stroke="rgba(255,255,255,0.14)" strokeWidth="0.8" />
-            <text
-              x="454"
-              y="44.8"
-              textAnchor="middle"
-              fill={isStars ? '#fef08a' : '#fbbf24'}
-              fontSize="7.4"
-              fontWeight="900"
-              fontFamily="monospace"
-              letterSpacing="0.8"
-            >
-              {displayDest}
-            </text>
             {/* Driver Steering Wheel Hint */}
             <ellipse cx="478" cy="86" rx="9" ry="4" transform="rotate(-24 478 86)" stroke="#475569" strokeWidth="2.2" fill="none" />
             {/* Crisp Windshield Reflection Streak */}
-            <polygon points="434,49 462,49 450,98 426,98" fill="rgba(255,255,255,0.13)" />
-            <polygon points="472,49 482,49 472,98 464,98" fill="rgba(255,255,255,0.06)" />
+            <polygon points="434,33 462,33 450,98 426,98" fill="rgba(255,255,255,0.13)" />
+            <polygon points="472,33 482,33 472,98 464,98" fill="rgba(255,255,255,0.06)" />
 
             {/* Sculpted Aerodynamic Front Side Mirror */}
             <path d="M 498 54 L 518 51 C 524 51, 526 54, 526 60 L 525 74 C 525 78, 522 80, 517 79 L 512 76 L 514 60 L 499 59 Z" fill="#0f172a" stroke="#475569" strokeWidth="1.2" />

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ChevronDown, ChevronUp, Crown, Lock, Settings, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronUp, KeyRound, Lock, Settings, Sparkles } from 'lucide-react';
 import { triggerHaptic } from '../services/haptics';
 
 export type SliderSettingKey = 'pyramidRows' | 'busLength';
@@ -496,7 +496,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <div className="flex flex-col items-start text-left">
               <span className="font-bold text-white text-sm sm:text-base leading-tight flex items-center gap-1.5">
                 {t("Snelle Instellingen")}
-                {disabled && <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label={t("Host")} />}
+                {disabled && <KeyRound className="w-3.5 h-3.5 text-sky-400 shrink-0" aria-label={t("Host")} />}
               </span>
               {(() => {
                 const pRec = getSliderRecommendation('pyramidRows', playerCount, t);
@@ -565,7 +565,7 @@ const SettingsPanel: React.FC<SettingsPanelProps> = ({
               data-settings-locked-banner="true"
               className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-600/60 text-[11px] font-bold uppercase tracking-wider text-slate-200"
             >
-              <Crown size={13} className="text-amber-400 shrink-0" aria-label={t("Host")} />
+              <KeyRound size={13} className="text-sky-400 shrink-0" aria-label={t("Host")} />
               <span className="truncate">{lockedLabel || t("Instellingen van de host")}</span>
             </div>
           )}

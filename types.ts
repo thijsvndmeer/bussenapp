@@ -48,6 +48,7 @@ export interface Player {
   isDev?: boolean; // Developer mode enabled for this player
   ownerClientId?: string; // Multiplayer client ID controlling this player
   isGuest?: boolean; // Local guest managed by the room host
+  hasPremium?: boolean; // Bussen Premium status synced in multiplayer
 }
 
 export enum GamePhase {

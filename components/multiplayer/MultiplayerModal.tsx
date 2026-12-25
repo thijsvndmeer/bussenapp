@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Crown,
   Lock,
   LogOut,
   MapPin,
@@ -24,6 +23,7 @@ import { PlayerAvatar } from '../../src/components/ui/PlayerAvatar';
 import { useMultiplayerStore } from '../../src/multiplayer/useMultiplayerStore';
 import { mpSession } from '../../src/multiplayer/sessionManager';
 import { MAX_MULTIPLAYER_PLAYERS, SyncedGameSettings, normalizeRoomCode } from '../../src/multiplayer/types';
+import { BusQrCode } from './BusQrCode';
 
 interface MultiplayerModalProps {
   isOpen: boolean;
@@ -93,7 +93,6 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const [guestNameInput, setGuestNameInput] = useState('');
   const [showQr, setShowQr] = useState(false);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
-  const [qrSvg, setQrSvg] = useState<string>('');
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [copyAnnouncement, setCopyAnnouncement] = useState('');
 
@@ -169,28 +168,6 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
       dialog.removeEventListener('pointerup', onUp);
     };
   }, []);
-
-  // Generate QR SVG lazily when toggled on
-  useEffect(() => {
-    if (!showQr || !roomCode) {
-      setQrSvg('');
-      return;
-    }
-    let cancelled = false;
-    const url = mpSession.getInviteUrl();
-    if (!url) return;
-    import('qrcode')
-      .then((QRCode) => QRCode.toString(url, { type: 'svg', margin: 1, width: 180, color: { dark: '#0f172a', light: '#ffffff' } }))
-      .then((svg) => {
-        if (!cancelled) setQrSvg(svg);
-      })
-      .catch(() => {
-        if (!cancelled) setQrSvg('');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [showQr, roomCode, locked]);
 
   useEffect(() => {
     return () => {
@@ -476,12 +453,11 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                     </div>
                   </div>
 
-                  {showQr && qrSvg && (
+                  {showQr && roomCode && (
                     <div className="flex flex-col items-center gap-2 py-2">
-                      <div
-                        className="rounded-xl bg-white p-2 shadow-inner"
-                        dangerouslySetInnerHTML={{ __html: qrSvg }}
-                      />
+                      <div className="w-[196px] h-[196px] rounded-2xl bg-white p-2 border-2 border-amber-400/50 shadow-[0_0_20px_rgba(239,68,68,0.2)] flex items-center justify-center overflow-hidden">
+                        <BusQrCode value={mpSession.getInviteUrl() || roomCode} theme={theme} />
+                      </div>
                       <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
                         {t('Scan om direct mee te doen')}
                       </p>
